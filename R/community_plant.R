@@ -268,6 +268,11 @@ plant_community_make_demography_runner <- function(community) {
   large_offspring_arriving_change <-
     community$demography_control$equilibrium_large_birth_rate_change
 
+  ## Ceiling on the refined schedule; see demographic_step_control(). NULL on a
+  ## community built before this option existed, which we read as "no ceiling".
+  max_nodes <- community$demography_control$equilibrium_max_nodes
+  if (is.null(max_nodes)) max_nodes <- Inf
+
   # traverse list of strategies and pull birth_rates
   last_arrival_rates <- purrr::map_dbl(
     p$strategies,
@@ -323,6 +328,23 @@ plant_community_make_demography_runner <- function(community) {
     }
     p_new <- res$scenario$p
     offspring_production <- res$offspring_production
+
+    ## Fail fast rather than allocate. `refine_schedule()` is capped at
+    ## `schedule_nsteps` bisection passes per call, but the runner carries the
+    ## refined schedule into the next call, so across `equilibrium_nsteps`
+    ## iterations there is no ceiling at all -- and the patch's footprint grows
+    ## super-linearly in node count. A strategy in a region where the
+    ## refinement error never falls below `schedule_eps` will therefore consume
+    ## memory until the machine gives out, without raising anything.
+    n_nodes <- max(lengths(p_new$node_schedule_times))
+    if (n_nodes > max_nodes) {
+      stop(sprintf(paste0("node schedule reached %d nodes (ceiling %s): the ",
+                          "refinement error is not falling below ",
+                          "schedule_eps for this strategy. Traits are ",
+                          "probably outside the region where a stand has an ",
+                          "equilibrium; see equilibrium_max_nodes."),
+                   n_nodes, format(max_nodes)))
+    }
 
 
     # (ANDREW) Double arrow modifies counter in parent environment..
@@ -418,26 +440,43 @@ plant_community_update_fitness_function <- function(community) {
     community$resident_fitness <- numeric()
   }
 
-  community$fitness_function <- 
+  ## How many mutants are integrated in ONE patch. See
+  ## `fitness_landscape_control()` for why this is not simply "all of them":
+  ## `plant::add_mutant()` gives every mutant the resident's *refined* node
+  ## schedule, and the patch's memory footprint grows super-linearly in its
+  ## total node count, so a batch of k mutants costs far more than k times one.
+  batch <- max(1L, as.integer(community_fitness_control(community)$batch_size))
+
+  run_batch <- function(traits) {
+    p_mutants <- plant::add_mutant(p, traits, hyperpar,
+      birth_rate = rep(0, nrow(traits)))
+
+    if (length(p$strategies) > 0L) {
+      scm$run_mutant(p_mutants)
+      log(scm$patch$net_reproduction_ratios)
+    } else {
+      # otherwise just run mutants with zero birth rate, integrating freely
+      # (run() would otherwise take any schedule p carries)
+      p_mutants <- plant_clear_ode_schedule(p_mutants)
+      res <- run(p_mutants, env = plant_community_environment(community), control = ctrl)
+      log(res$net_reproduction_ratios)
+    }
+  }
+
+  community$fitness_function <-
     function(x) {
       traits <- trait_matrix(x, community$trait_names)
-
-      p_mutants <- plant::add_mutant(p, traits, hyperpar,
-        birth_rate = rep(0, nrow(traits)))
-      
-      if (length(p$strategies) > 0L) {
-        scm$run_mutant(p_mutants)
-        ret <- log(scm$patch$net_reproduction_ratios)
-      } else {
-        # otherwise just run mutants with zero birth rate, integrating freely
-        # (run() would otherwise take any schedule p carries)
-        p_mutants <- plant_clear_ode_schedule(p_mutants)
-        res <- run(p_mutants, env = plant_community_environment(community), control = ctrl)
-        ret <- log(res$net_reproduction_ratios)
+      n <- nrow(traits)
+      if (n <= batch) {
+        return(run_batch(traits))
       }
-      
-    ret
-  }
+      idx <- split(seq_len(n), ceiling(seq_len(n) / batch))
+      ret <- numeric(n)
+      for (i in idx) {
+        ret[i] <- run_batch(traits[i, , drop = FALSE])
+      }
+      ret
+    }
 
   ## plant's rare-mutant derivative (plant#650 E2), where the harness asks for
   ## it and there is a resident to hold the canopy at; harness_fd() fills the

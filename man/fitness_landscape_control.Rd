@@ -10,7 +10,8 @@ fitness_landscape_control(control = NULL)
 \item{control}{A list of values to modify from the defaults.}
 }
 \value{
-A list with elements \code{method}, \code{n_evals}, \code{n_init}.
+A list with elements \code{method}, \code{n_evals}, \code{n_init},
+\code{batch_size}.
 }
 \description{
 Controls how invasion-fitness landscapes are sampled.
@@ -31,8 +32,36 @@ Options:
     surrogate, so set a seed beforehand for a reproducible landscape).
   \item \code{n_evals} --- number of fitness evaluations.
   \item \code{n_init} --- size of the initial design for \code{"bayesopt"}.
+  \item \code{batch_size} --- how many mutants are integrated in one patch
+    by \code{community$fitness_function()}. See below; the default of 1 is
+    a memory ceiling, not a performance setting.
 }
 }
+\section{Why \code{batch_size} defaults to 1}{
+
+
+\code{community$fitness_function()} evaluates mutants by handing them to
+\code{plant::add_mutant()} and integrating them against the resident's
+cached environment. \code{add_mutant()} gives \emph{every} mutant the
+resident's own node-introduction schedule --- after schedule refinement
+that can be several hundred nodes --- and a patch's memory footprint grows
+\emph{super-linearly} in its total node count. So a batch of \code{k}
+mutants costs much more than \code{k} times one mutant, while taking about
+the same total time.
+
+Measured on FF16 at \code{max_patch_lifetime = 105}, with a resident whose
+refined schedule carried 262 nodes: the five points a two-trait selection
+gradient asks for cost \strong{2.4 GB} evaluated one at a time and
+\strong{over 17 GB} (still climbing when the process was killed) evaluated
+as one batch. At \code{max_patch_lifetime = 30} --- 167 nodes --- the same
+batch of four reached 7.8 GB. The resident SCM is cached and reused, so it
+also retains the largest mutant patch it has ever run: nothing is returned
+between calls.
+
+Raise it only if profiling shows per-call overhead dominating, and only
+with the resident's schedule length in view.
+}
+
 \author{
 Daniel Falster
 }

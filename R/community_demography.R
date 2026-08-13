@@ -65,7 +65,14 @@ demographic_step_control <- function(control=NULL) {
     # checked by one run that refines it; 0 refines at every run
     equilibrium_discretisation_rounds = 5,
     # hybrid solver
-    equilibrium_nattempts = 5
+    equilibrium_nattempts = 5,
+    # Fail-fast ceiling on the refined node-introduction schedule, per species.
+    # A patch's memory footprint grows super-linearly in its node count, so a
+    # strategy whose refinement error never falls below `schedule_eps` will
+    # allocate until the machine gives out rather than raise anything. Erroring
+    # at a stated ceiling turns that into a catchable failure of one solve.
+    # Inf disables the check.
+    equilibrium_max_nodes = 1500
   )
 
   control <- as.list(control)
