@@ -80,6 +80,26 @@ demographic_step_control <- function(control=NULL) {
   ret
 }
 
+## Should the integration schedule be thrown away and rebuilt from its
+## defaults?
+##
+## Yes when the birth rate has moved a long way since the *previous*
+## evaluation: a schedule refined at one density is a poor (and sometimes
+## invalid) starting point at a very different one. The comparison is against
+## the previous evaluation and not against the birth rate the solve started
+## from, and the distinction is the whole point of the function existing
+## separately. A solve seeded far from its equilibrium takes one large step and
+## then a series of small ones; comparing against the seed would rebuild the
+## schedule on every one of those small steps, for as long as the solve ran,
+## at several times the cost of reusing it.
+##
+## Extracted from the runner closure so it can be tested without running the
+## SCM.
+demography_schedule_needs_reset <- function(birth_rates, last_birth_rates,
+                                            tol) {
+  any(abs(birth_rates - last_birth_rates) > tol)
+}
+
 equilibrium_solver_names <- c("model", "single_step", "equilibrium_iteration",
                               "equilibrium_solve_newton", "equilibrium_solve_nleqslv",
                               "equilibrium_solve_dfsane", "equilibrium_hybrid")

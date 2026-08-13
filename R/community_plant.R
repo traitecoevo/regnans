@@ -285,13 +285,22 @@ plant_community_make_demography_runner <- function(community) {
   counter <- 1L
   # on a frozen discretisation every run replays it, never refining
   frozen <- !is.null(community$model_support$frozen)
+  schedule_rebuilds <- 0L
 
   function(birth_rates) {
     # if a runner has diverged significantly in the last iteration then
     # reset the schedule to it's defaults and rebuild
-    if (!frozen && any(abs(birth_rates - last_arrival_rates) > large_offspring_arriving_change)) {
+    if (!frozen && demography_schedule_needs_reset(birth_rates, last_arrival_rates,
+                                                  large_offspring_arriving_change)) {
       p$node_schedule_times <- default_schedule_times
+      schedule_rebuilds <<- schedule_rebuilds + 1L
     }
+    ## Compare against the *previous* evaluation, not against the seed. Without
+    ## this write-back the comparison above is made against the birth rate the
+    ## runner was built with for the whole life of the runner, so a solve seeded
+    ## far from its equilibrium discards its refined schedule on every single
+    ## iteration.
+    last_arrival_rates <<- birth_rates
 
     # set birth rates
     for (i in seq_along(p$strategies)) {
@@ -375,6 +384,12 @@ plant_community_demography_runner_cleanup <- function(community, runner, converg
 
   attr(community, "progress") <- util_rbind_list(e$history)
   attr(community, "converged") <- converged
+  ## How many times the integration schedule was thrown away and rebuilt from
+  ## its defaults. Diagnostic rather than result, but the cheapest signal there
+  ## is that a solve is being seeded badly: rebuilding costs several times a
+  ## plain run, so a count anywhere near the iteration count means the birth
+  ## rate is jumping about and the solve wants a better starting point.
+  attr(community, "schedule_rebuilds") <- e$schedule_rebuilds
   community
 }
 
