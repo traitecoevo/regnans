@@ -42,7 +42,8 @@ test_that("a converging solve rebuilds the schedule only when it jumps", {
   # The guard's own semantics, computed from the trajectory it recorded: a
   # rebuild on every step whose birth rate moved more than the tolerance since
   # the step before it. The first evaluation is at the seed, so it never
-  # rebuilds.
+  # rebuilds; nor does the first evaluation of the canonicalising pass, which
+  # starts from the answer the search reached.
   arriving <- as.numeric(progress[, "in"])
   expected <- sum(abs(diff(arriving)) > tol)
   expect_equal(rebuilds, expected)
@@ -50,4 +51,29 @@ test_that("a converging solve rebuilds the schedule only when it jumps", {
   # And the consequence that makes it worth fixing: the schedule settles, so
   # the count is far below one-per-iteration.
   expect_lt(rebuilds, nrow(progress) - 1)
+})
+
+test_that("the equilibrium does not depend on the seed it was reached from", {
+  # The invariant that reusing the schedule puts at risk, and the reason
+  # community_demography() re-solves from the default schedule before
+  # returning. Refinement is incremental and many schedules satisfy
+  # schedule_eps, so a solve that keeps whatever schedule its own path built
+  # lands on an equilibrium that depends on where it started -- for this stand,
+  # by ~3e-3 relative, two hundred times equilibrium_eps.
+  #
+  # Everything downstream that differences across solves (the Jacobian in
+  # community_classify_singularity(), any sweep that moves a resident and
+  # re-solves) turns that straight into noise, so it is worth two SCM solves to
+  # hold onto.
+  skip_on_cran()
+  solve_from <- function(seed) {
+    community_start(bounds(lma = c(0.01, 2)),
+                    model_support = assembly_model_support(30)) |>
+      community_add(trait_matrix(0.0825, "lma"), birth_rate = seed) |>
+      community_demography()
+  }
+  far <- solve_from(200)
+  near <- solve_from(50)
+  expect_equal(as.numeric(far$birth_rate), as.numeric(near$birth_rate),
+               tolerance = 1e-5)
 })

@@ -162,6 +162,14 @@ community_demography <- function(community){
     ## community is now the updated community returned by the solver via
     ## community_demography_runner_cleanup() (birth_rate, schedule times and
     ## fitness_points are all set there).
+    ## Fixed-point iteration (FF16's default) refines the schedule as it goes,
+    ## so its answer depends on the route; the root-finders solve on a frozen
+    ## schedule in rounds instead, and a frozen discretisation is never
+    ## refined, so neither is canonicalised.
+    if (solver == "equilibrium_iteration" &&
+        is.null(community$model_support$frozen)) {
+      community <- demography_canonicalise_schedule(community)
+    }
   }
 
   community_update_fitness_function(community)
@@ -180,6 +188,68 @@ demography_model_equilibrium <- function(community) {
   attr(community, "converged") <- TRUE
   attr(community, "progress") <- list(list(`in` = before, out = n))
   community
+}
+
+## Re-solve from the *default* integration schedule, so the equilibrium does
+## not depend on the route taken to it.
+##
+## The schedule is refined incrementally: each run starts from the schedule the
+## previous one left and adds nodes until the refinement tolerance
+## (`schedule_eps`) is met. Many different schedules meet that tolerance, and
+## which one a solve ends on depends on the birth rates it happened to visit.
+## For an FF16 stand the resulting spread in the equilibrium birth rate is
+## ~3e-3 relative -- two hundred times `equilibrium_eps` -- so without this
+## step the same community solved from two different seeds, or by two different
+## solvers, gives two different answers:
+##
+##   seed 200 -> 112.6547    seed 500 -> 112.8236    seed 50 -> 112.9424
+##
+## That is not a tolerable property of an equilibrium solver. Resident-side
+## derivatives (the Jacobian in community_classify_singularity(), any sweep
+## that moves a resident and re-solves) difference *across* solves, so a
+## path-dependent equilibrium turns straight into noise in the derivative, and
+## a singular strategy tracked across an environmental gradient would appear to
+## move when only the seed had changed.
+##
+## Discarding the schedule and re-solving from the answer makes the result a
+## function of the community alone. It costs one refine-from-defaults run plus
+## the one or two cheap iterations needed to settle, against the one
+## refine-from-defaults *per iteration* that the pre-#50 code was paying for
+## the same determinism.
+##
+## Note what this does and does not buy. It buys reproducibility, not accuracy:
+## the ~3e-3 is the slack in `schedule_eps` itself, and only a tighter
+## `schedule_eps` narrows it. What it guarantees is that the same question
+## always gets the same answer.
+demography_canonicalise_schedule <- function(community) {
+  ## Nothing to canonicalise unless the harness carries an integration
+  ## schedule -- the toy harnesses return their equilibrium directly.
+  if (is.null(community$model_support$node_schedule_times)) {
+    return(community)
+  }
+  converged <- attr(community, "converged")
+  rebuilds <- attr(community, "schedule_rebuilds")
+  progress <- attr(community, "progress")
+  community$model_support$node_schedule_times <- NULL
+  community$model_support$node_schedule_ode_times <- NULL
+  community$model_support$node_schedule_ode_step_sizes <- NULL
+  community$model_support$node_schedule_ode_soil_input_slopes <- NULL
+  community$model_support$node_schedule_ode_soil_substep_ends <- NULL
+  out <- demography_solve_equilibrium_iteration(community)
+  ## A canonicalising pass that fails to settle does not overrule the solve it
+  ## was cleaning up after; report the conjunction.
+  attr(out, "converged") <- isTRUE(converged) && isTRUE(attr(out, "converged"))
+  ## `progress` is the record of what the solver did, so it has to carry both
+  ## passes: reporting only the canonicalising one would hide the search that
+  ## preceded it and make a solve seeded badly look like a solve seeded well.
+  attr(out, "progress") <- rbind(progress, attr(out, "progress"))
+  ## The counter stays a count of *guard firings* -- times the birth rate moved
+  ## far enough to invalidate the schedule -- and so excludes the deliberate
+  ## rebuild this function performs. That is what makes it a diagnostic of the
+  ## seed rather than a constant.
+  attr(out, "schedule_rebuilds") <-
+    (if (is.null(rebuilds)) 0L else rebuilds) + attr(out, "schedule_rebuilds")
+  out
 }
 
 ## This is the simplest update: it simply takes a single step
