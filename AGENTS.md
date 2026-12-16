@@ -200,16 +200,14 @@ the older `seed_rain`).
 
 - `.plant-interface-version` records which of plant's breaking changes this
   package has absorbed. plant's `NEWS.md` "Breaking changes" section has the
-  old→new maps. The installed version stays
-  `2.0.0.9002` across develop commits, so compare
-  `packageDescription("plant")$RemoteSha` to tell two builds apart.
+  old→new maps. `DESCRIPTION` pins plant by release tag in `Remotes:` and gives the same version as the `Imports` floor; between releases plant's version does not change across its develop commits, so compare `packageDescription("plant")$RemoteSha` to tell two such builds apart.
 - Key migrated calls: `scm_base_control()`→`control()`; `build_schedule(p, ctrl)` + `attr(., "offspring_production")` → `run(p, control = ctrl, refine_schedule = TRUE)` then `res$scenario$p` / `res$offspring_production`; `run_scm(p, ctrl = ctrl)` → `run(p, control = ctrl)$solver`; `p$node_schedule_ode_times` (Parameters field) → `p$ode_times`.
 - ⚠️ **`run()` replays any ODE schedule `p` carries** (plant#648; `use_ode_times` is gone). `p$ode_times` with `p$ode_step_sizes` and the soil's substep records (`p$ode_soil_input_slopes`, `p$ode_soil_substep_ends`) replays a recorded run exactly. Times alone let the controller sub-step, so they do not reproduce the run; sizes without the two records are refused by plant's `SCM` constructor, empty as the records are for FF16. To integrate freely, carry none of the four (`plant_clear_ode_schedule()`). The equilibrium runner clears the four before each `refine_schedule` run, and `model_support` carries the four for the resident-fitness replay. Keep them together, or resident fitness at equilibrium stops being 0.
 - `run()` returns a `plant_run` (`res$scenario$p`, `res$offspring_production`, `res$net_reproduction_ratios`), with the live **SCM** at `res$solver` (`scm$run_mutant()`, `scm$keep_states`, `plant::stand_gradient(scm)`). ⚠️ On the SCM the fitness values are read off its patch, `scm$patch$net_reproduction_ratios`: `scm$net_reproduction_ratios` is gone and reads as `NULL` without an error.
 - After future plant updates, run the `plant-update-interface` skill that ships
   in plant's `.claude/skills/` — it reads plant's NEWS and updates
   `.plant-interface-version`.
-- ⚠️ **Do not pin odelia in `Remotes:`.** regnans calls odelia's R solver but does not compile against it, so it takes odelia from plant's `Remotes:`; the `Imports` floor is the only constraint it needs. A pin of its own has to equal plant's exactly (pak refuses two refs to one package, with a "dependency conflict" error that never names it), and since regnans tracks `plant@develop`, every odelia bump in plant would break regnans' install until this file caught up (traitecoevo/plant#656).
+- ⚠️ **Do not pin odelia in `Remotes:`.** regnans calls odelia's R solver but does not compile against it, so it takes odelia from plant's `Remotes:`; the `Imports` floor is the only constraint it needs. A pin of its own has to equal plant's exactly (pak refuses two refs to one package, with a "dependency conflict" error that never names it), and every odelia bump in plant would break regnans' install until this file caught up (traitecoevo/plant#656).
 
 ## Test baseline
 

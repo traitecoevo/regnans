@@ -1,6 +1,6 @@
 Package: regnans
 Title: Package for assembling communities with the plant model
-Version: 0.2
+Version: 0.3.0
 Author: Daniel S. Falster and Richard G. FitzJohn
 Maintainer: Daniel S. Falster <daniel.falster@unsw.edu.au>
 Description: Assembles ecological communities of competing strategies using the
@@ -10,7 +10,7 @@ License: BSD_2_clause + file LICENSE
 Depends:
     R (>= 4.5.0)
 Imports:
-    plant,
+    plant (>= 3.0.0),
     odelia (>= 0.6.0),
     Rcpp,
     lhs,
@@ -34,9 +34,11 @@ Imports:
 LinkingTo:
     Rcpp
 Remotes:
-    traitecoevo/plant@develop
+    traitecoevo/plant@v3.0.0
 Suggests:
     testthat (>= 3.0.0),
+    knitr,
+    rmarkdown,
     parallel,
     future,
     future.apply,
@@ -45,6 +47,7 @@ Suggests:
     lgr,
     withr,
     pkgload
+VignetteBuilder: knitr
 Encoding: UTF-8
 Config/testthat/edition: 3
 Config/testthat/parallel: true

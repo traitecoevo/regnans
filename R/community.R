@@ -197,19 +197,9 @@ community_reset <- function(community) {
 }
 
 
-##' Helper function to create trait matrices suitable for
-##' \code{\link[plant]{generate_strategy}}.
-##'
-##' @title Create trait matrix
-##' @param x Values
-##' @param trait_name Name of a single trait
+##' @importFrom plant trait_matrix
 ##' @export
-##' @author Rich FitzJohn
-trait_matrix <- function(x, trait_name) {
-  m <- matrix(x, ncol = length(trait_name))
-  colnames(m) <- trait_name
-  m
-}
+plant::trait_matrix
 
 ##' Returns number of types in community
 ##'
