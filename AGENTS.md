@@ -51,7 +51,7 @@ The canonical end-to-end exercises are the pages under
 `assembly.qmd` and one page per reference model. Rendered at
 <https://traitecoevo.github.io/overstorey/theory/adaptive-dynamics.html>.
 
-Record each user-visible change in `NEWS.md` under the development-version heading, in the PR that makes it: API changes, changed defaults or results, and migrations to a new plant interface.
+Record each user-visible change in `NEWS.md` under a `# regnans (development version)` heading above the last release's, in the PR that makes it: API changes, changed defaults or results, and migrations to a new plant interface.
 
 ## Architecture
 

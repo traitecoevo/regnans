@@ -29,6 +29,8 @@ attractor <- community_solve_singularity(community, x0 = 0.0825, tol = 1e-3)
 community_classify_singularity(attractor)
 ```
 
+regnans reports each solve as it goes, through the [logger](https://daroczig.github.io/logger/) package; `logger::log_threshold(logger::WARN, namespace = "plant")` quiets it.
+
 The vignette [From a plant run to an evolutionary attractor](vignettes/regnans.Rmd) (`vignette("regnans")`, if regnans was installed with `build_vignettes = TRUE`) works through this example step by step, with the fitness landscape around the attractor.
 
 ## What it does

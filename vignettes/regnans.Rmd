@@ -46,7 +46,7 @@ resident <- community0 |>
   community_demography()
 ```
 
-At `lma` = `r lma_start` the resident's equilibrium birth rate is `r fmt(resident$birth_rate, 5)` seeds per m² per year. At that rate each seed produces on average one seed over its lifetime, so the resident's own invasion fitness, the log of that ratio, is `r fmt(resident$resident_fitness, 2)`, zero to within the solver's tolerance.
+At `lma` = `r lma_start` the resident's equilibrium birth rate is `r fmt(resident$birth_rate, 5)` seeds per m² per year. At that rate each seed produces on average one seed over its lifetime. Invasion fitness is the log of that number, so zero means exact replacement, and the resident's own is `r format(signif(resident$resident_fitness, 2))`, zero to within the solver's tolerance.
 
 ## The selection gradient
 
@@ -69,7 +69,7 @@ lma_star <- as.numeric(attr(attractor, "singularity"))
 lma_star
 ```
 
-The selection gradient vanishes at `lma` = `r fmt(lma_star, 4)`, found in `r attr(attractor, "evaluations")` equilibrium solves. The community returned is the resident at that strategy, solved to its equilibrium, where the remaining gradient is `r fmt(attractor$selection_gradient, 2)`, set by the tolerance of the search.
+The selection gradient vanishes at `lma` = `r fmt(lma_star, 4)`, found in `r attr(attractor, "evaluations")` equilibrium solves. The community returned is the resident at that strategy, solved to its equilibrium, where the remaining gradient is `r fmt(attractor$selection_gradient, 2)`, against `r fmt(resident$selection_gradient)` where the search began.
 
 ## Is it an attractor?
 
