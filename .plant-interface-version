@@ -1,7 +1,33 @@
 migrated_on: 2026-11-14
-plant_version: 2.0.0.9002
-plant_ref: develop@83a973ff (2026-11-14, plant#781; odelia 0.11.1 @v0.11.1 and phylloptim 0.36.0 @e2c9460)
+plant_version: 3.0.0
+plant_ref: v3.0.0 (0bff102c, 2026-12-16; odelia 0.13.1 and phylloptim 0.42.4, both pinned by tag)
 applied_breaking_changes:
+  - unexported-internals     # 26 names unexported (FF16_Parameters(), FF16_Pars(), TF24f_Individual(), Leaf, Schedule, strategy_list, ...); none used here: every plant:: and bare plant name in R/, tests/ and scripts/ is an export of plant 3.0.0 (plant#953) [2026-12-16]
+  - plant-registry           # model_registry() -> plant_registry(); not used here (plant#953) [2026-12-16]
+  - offspring-height-tol     # control(offspring_production_tol =) -> offspring_height_tol; applied in regnans#107, and test-plant-smoke-singularity.R checks the old name is not set (plant#798) [2026-11-22]
+  - deterministic-patch-runner # SCM -> DeterministicPatchRunner, stand_gradient(scm =) -> x; regnans holds run()'s $solver and passes it to stand_gradient() by position, so no edit; "SCM" survives in comments and roxygen prose only (plant#684) [2026-12-16]
+  - gradient-control-entries # gradient_control() gains offspring_height_tol; not read here [2026-12-16]
+  - refinement-out-of-passes # an unconverged refinement runs its last schedule; clearing the four ODE schedule fields before refining is no longer needed, and plant_clear_ode_schedule() still does it, harmlessly (plant#861) [2026-12-16]
+  - establishment-averaged   # on the birth-date coordinate a cohort carries establishment averaged over its cell; regnans runs there, no edit; FF16 equilibria held at their pins, TF24's moved (see notes) [2026-12-16]
+  - ff16-v4-heartwood        # FF16 heartwood keeps forming at zero production (FF16 scientific_version 3 -> 4); no edit, FF16 pins held (plant#848) [2026-12-16]
+  - tf24-v18-v19-batches     # TF24 scientific_version 17 -> 19: stem gravity on, fine roots eta = 1, ode_tol_scale_soil = 3, substepped-soil uptake response; no edit, the TF24 smoke pins re-blessed (plant#858, #923, #924, #926, #954) [2026-12-16]
+  - odelia-0-12-10           # odelia 0.12.10 weighs a substepped soil's coupling error; the canonical equation's OdeSolver needs no edit (plant#925) [2026-12-16]
+  - removal-introductions    # a harvest or climate extreme adds introductions around it; regnans runs no events (plant#913) [2026-12-16]
+  - stochastic-patch-area    # Parameters$patch_area retired, control(stochastic_patch_area =); not used here (plant#816) [2026-12-16]
+  - run-mutant-window-refusals # run_mutant() refuses an early fitness window and TF24w; regnans sets no fitness window and runs no TF24w [2026-12-16]
+  - scenario-env-recipe      # res$scenario$env is a recipe, not an Environment; regnans reads only res$scenario$p and builds each Environment itself (plant#824) [2026-12-16]
+  - node-species-read-only   # Node and Species read-only from R; not used here (plant#873) [2026-12-16]
+  - individual-runner-removed # OdeRunner/IndividualRunner removed, run(individual, sizes =) semantics; not used here (plant#869) [2026-12-16]
+  - refined-events-schedule  # a refined run whose events name introductions carries the refined schedule; regnans passes no events (plant#865) [2026-12-16]
+  - tf24-parameter-renames   # TF24 theta -> theta_tip, use_stem_gravity, a_pl0 range, rooting depth, a_st1 = 0, K_s_from_whole_stem removed; regnans names no TF24 parameter (its soil theta is set_tf24_soil()'s) (plant#881, #786) [2026-12-16]
+  - tf24-state-and-aux       # expand_state() columns, maintenance_flux aux, collar_position state, TF24/TF24f gradient columns (a_cr1, r_cr, k_cr, k_acclim); regnans reads stand_gradient() columns by name only; a TF24 gradient with a_sw > 0 is now an error, not a refusal, and the harness runs TF24 at its default a_sw = 0 (plant#887, #620) [2026-12-16]
+  - tf24-census-readers      # clamp-count, operating-point and curvature readers take the model's name; not used here [2026-12-16]
+  - tf24w-tf24t-fixes        # TF24w cover/land transfer, TF24t dilution, TF24 phylloptim 0.37 floor; not used here (plant#931) [2026-12-16]
+  - soil-layer-depths        # equal layers' depths as a running sum, recipe drops layer_depths; regnans sets soil through set_tf24_soil() and reads no depths (plant#857) [2026-12-16]
+  - stochastic-solver        # arrivals drawn in C++, events applied, death checks on the schedule, death interval 0.01; regnans runs the deterministic solver only [2026-12-16]
+  - figures-to-plantpress    # plot_size_distribution(), TF24_plot_diagnostics(), FF16_generate_stand_report() removed; not used here [2026-12-16]
+  - tidy-carries-control     # tidy() of a run gains $control and K93/TF24 env columns; not used here [2026-12-16]
+  - cxx-only                 # extrinsic_drivers(), schedule_utils.h and stochastic_utils.h folded; regnans compiles nothing against plant [2026-12-16]
   - run-verb                 # run_scm() -> run(p, env =, control =): the plant_run where only its p and fitness are read, $solver where the SCM is kept; scm_base_parameters() -> base_parameters() (plant#428, #779) [2026-11-14]
   - fitness-on-patch         # scm$net_reproduction_ratios -> scm$patch$net_reproduction_ratios on a live SCM; the plant_run keeps its own (plant#460, #781) [2026-11-14]
   - fitness-weighting        # p$patch_type -> p$fitness_weighting ("meta-population"/"fixed"/"fitness_window" -> "patch_age"/"none"/"window"); not used here (plant#781) [2026-11-14]
@@ -31,6 +57,19 @@ non_breaking_changes:
   - stand-gradient-hyperpar-default # stand_gradient(hyperpar=) defaults to param_hyperpar(scm$parameters); regnans already passed it [2026-11-09]
   - tf24-stand-gradient            # TF24's fitness is differentiable, invaders included (plant#688, #699); harness_plant(model = "TF24") is still metadata only [2026-11-09]
 notes: >-
+  2026-12-16: plant 3.0.0 (v3.0.0), against the interface last audited at
+  develop@83a973ff; the build was last recorded at develop@300006b5 (a pin
+  move only). Every one of the 51 breaking entries plant's NEWS adds since
+  83a973ff has a key above. No code changed: offspring_height_tol was taken
+  up in regnans#107, and the rest are TF24-, stochastic-, individual- or
+  C++-only, or reach regnans only through run(). The 26 unexported names
+  were checked against getNamespaceExports("plant"). regnans drops its own
+  trait_matrix(), identical to plant's, and re-exports plant's. Every FF16
+  number the smoke tests pin held at its tolerance; three TF24 pins moved
+  with TF24 v17 -> v19 (birth rate 53.972 -> 54.667 and, at half the rain,
+  4.457 -> 7.988; the stencil's resident Jacobian -486 -> +311) and are
+  re-blessed as regression snapshots at 1e-4.
+
   run_scm() call sites already used named args, so the arg-order change needed
   no edits. The build_schedule() site in R/community_plant.R relied on
   attr(p_new, "offspring_production"); migrated to read scm$parameters and

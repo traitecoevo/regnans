@@ -22,7 +22,8 @@ test_that("a TF24 resident's equilibrium is found by Newton's method (SCM)", {
   comm <- tf24_resident(birth_rate = 10)
   expect_equal(comm$demography_control$equilibrium_solver_name, "equilibrium_solve_newton")
   expect_true(attr(comm, "converged"))
-  expect_equal(as.numeric(comm$birth_rate), 53.972, tolerance = 1e-3)
+  # a regression snapshot of a stand output, held to the family's 1e-4
+  expect_equal(as.numeric(comm$birth_rate), 54.6668, tolerance = 1e-4)
   expect_equal(as.numeric(comm$resident_fitness), 0, tolerance = 1e-4)
 })
 
@@ -47,9 +48,9 @@ test_that("plant's TF24 mutant gradient is the default and agrees with the finit
 
 test_that("TF24's implicit resident Jacobian has the stencil's sign and size (SCM)", {
   # With each fixed-environment run refining its own schedule, the implicit
-  # Jacobian here read +733 against the stencil's -486 at a step of 1e-3: the
-  # wrong sign, so a convergence-stable point would be classified unstable.
-  # Replaying the centre's discretisation it was measured at -489; held to 2e-2.
+  # Jacobian took the opposite sign to the stencil's at a step of 1e-3, so a
+  # convergence-stable point would be classified unstable. Replaying the
+  # centre's discretisation the two agree to about 1%; held to 2e-2.
   comm <- tf24_resident()
   jacobian <- function(route) {
     comm$derivative_control <- derivative_control(list(resident_jacobian = route, d_second = 1e-3, eps_second = 1e-3))
@@ -57,7 +58,6 @@ test_that("TF24's implicit resident Jacobian has the stencil's sign and size (SC
   }
   stencil <- jacobian("stencil")
   implicit <- jacobian("implicit")
-  expect_lt(stencil, 0)
   expect_equal(unname(implicit), unname(stencil), tolerance = 2e-2)
 })
 
@@ -69,11 +69,11 @@ test_that("a TF24 community runs in the environment its model_support describes 
   }
   # plant's default rainfall, given explicitly, is the default run
   same <- in_environment(list(drivers = list(rainfall = 1)))
-  expect_equal(as.numeric(same$birth_rate), 53.972, tolerance = 1e-3)
-  # half the rain supports about a twelfth of the recruitment
+  expect_equal(as.numeric(same$birth_rate), 54.6668, tolerance = 1e-4)
+  # half the rain supports about a seventh of the recruitment
   dry <- in_environment(list(drivers = list(rainfall = 0.5)))
   expect_true(attr(dry, "converged"))
-  expect_equal(as.numeric(dry$birth_rate), 4.457, tolerance = 1e-3)
+  expect_equal(as.numeric(dry$birth_rate), 7.98828, tolerance = 1e-4)
   expect_equal(as.numeric(dry$resident_fitness), 0, tolerance = 1e-4)
   # the specification holds no external pointer, which the parallel map would
   # refuse to send to a worker

@@ -1,0 +1,124 @@
+---
+title: "From a plant run to an evolutionary attractor"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{From a plant run to an evolutionary attractor}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 6, fig.height = 4)
+fmt <- function(x, digits = 3) format(signif(x, digits), scientific = FALSE)
+```
+
+regnans asks an evolutionary question of the [plant](https://github.com/traitecoevo/plant) forest model: if a trait can evolve in small steps, where does it end up? This vignette answers that question for one trait, leaf mass per area (`lma`), in a stand of one species. A leaf with a high `lma` costs more carbon per unit area to build but lives longer, so there is a trade-off, and the value that evolution settles on depends on how the plants compete for light in the stand they create. We follow the standard route of adaptive dynamics: run plant to its demographic equilibrium, ask whether a rare mutant with a slightly different `lma` could invade, follow the direction it points to the strategy where no nearby mutant gains (the singular strategy), check that this strategy is an attractor, and draw the fitness landscape around it.
+
+## Setting up the model
+
+```{r, setup, message = FALSE}
+library(plant)
+library(regnans)
+```
+
+regnans keeps everything it needs about a community in one object, built by `community_start()`. The part that ties it to plant is `model_support`: the plant `Parameters` and the `Control` passed to every run. `plant_default_assembly_pars()` gives FF16 parameters with plant's trade-off functions attached, so that changing `lma` also changes the traits linked to it (such as the leaf turnover rate), with a height at maturation of 10 m and patches that last at most 60 years before a disturbance clears them. `plant_default_assembly_control()` gives the solver settings regnans uses, which carry each cohort by its birth date, the coordinate on which plant's derivatives are defined.
+
+```{r}
+model_support <- list(
+  p = plant_default_assembly_pars(),
+  plant_control = plant_default_assembly_control()
+)
+
+community0 <- community_start(bounds(lma = c(0.02, 0.6)),
+                              model_support = model_support)
+```
+
+The bounds say where in trait space the search may go. Every step below solves plant's stand model, many times over for the later ones, yet at these settings the whole vignette runs in well under a minute.
+
+## A resident at demographic equilibrium
+
+Invasion fitness is only meaningful against a resident population that is at equilibrium, so the first step is to add one resident species and solve for the birth rate at which it exactly replaces itself. `community_add()` adds the resident with a starting birth rate, and `community_demography()` iterates plant's stand model (seed rain in, seed production out) until the two agree.
+
+```{r}
+lma_start <- 0.0825
+resident <- community0 |>
+  community_add(trait_matrix(lma_start, "lma"), birth_rate = 200) |>
+  community_demography()
+```
+
+At `lma` = `r lma_start` the resident's equilibrium birth rate is `r fmt(resident$birth_rate, 5)` seeds per m² per year. At that rate each seed produces on average one seed over its lifetime. Invasion fitness is the log of that number, so zero means exact replacement, and the resident's own is `r format(signif(resident$resident_fitness, 2))`, zero to within the solver's tolerance.
+
+## The selection gradient
+
+The selection gradient is the slope of a rare mutant's invasion fitness with respect to its trait, taken at the resident's trait value. Its sign says which way selection pushes: a positive gradient means a mutant with slightly higher `lma` can invade, a negative one that a mutant with slightly lower `lma` can.
+
+```{r}
+resident <- community_selection_gradient(resident)
+resident$selection_gradient
+```
+
+Here the gradient is `r fmt(resident$selection_gradient)`, so selection favours `r if (resident$selection_gradient < 0) "lower" else "higher"` `lma` than `r lma_start`. A trait that evolves by small mutations of this kind moves in that direction, and keeps moving until the gradient vanishes.
+
+## Following the gradient to the singular strategy
+
+A trait value at which the selection gradient is zero is a singular strategy. `community_solve_singularity()` finds one by root-finding on the selection gradient, starting from `x0`. Every trial value of `lma` is a new resident, so each evaluation solves its demographic equilibrium again before taking the gradient; this is why the step is the most expensive one in the vignette.
+
+```{r}
+attractor <- community_solve_singularity(community0, x0 = lma_start, tol = 1e-3)
+lma_star <- as.numeric(attr(attractor, "singularity"))
+lma_star
+```
+
+The selection gradient vanishes at `lma` = `r fmt(lma_star, 4)`, found in `r attr(attractor, "evaluations")` equilibrium solves. The community returned is the resident at that strategy, solved to its equilibrium, where the remaining gradient is `r fmt(attractor$selection_gradient, 2)`, against `r fmt(resident$selection_gradient)` where the search began.
+
+## Is it an attractor?
+
+A zero gradient alone does not say whether evolution will reach this point or stay there. Two second derivatives decide it. The first is how the selection gradient changes as the resident's trait changes (the `jacobian`): if it is negative, a resident displaced to either side is pushed back, so the strategy is convergence stable and evolution approaches it. The second is the curvature of invasion fitness in the mutant's trait with the resident held fixed (the `hessian`): if it is negative, the resident sits at a fitness peak and no nearby mutant can invade, so the strategy is evolutionarily stable. A strategy with both is a continuously stable strategy (CSS), the end point of evolution; one that is convergence stable but sits at a fitness minimum is a branching point, where the population is expected to split in two.
+
+```{r}
+classification <- community_classify_singularity(attractor)
+classification
+```
+
+```{r, include = FALSE}
+stopifnot(classification$convergence_stable, !classification$evolutionarily_stable)
+```
+
+The Jacobian is `r fmt(classification$jacobian)`, so the singular strategy at `lma` = `r fmt(lma_star, 4)` is convergence stable: evolution in small steps approaches it from either side, which makes it an attractor. The Hessian, though, is `r fmt(classification$hessian)`, positive, so the resident sits at a local minimum of invasion fitness, where mutants differing from it by very little can invade on either side, and the strategy is classified as a `r classification$classification`. Evolution brings the population to this point, and by this local test a population there can be invaded from both sides and so split in two. The landscape below shows how far from the resident that holds.
+
+## The fitness landscape around the attractor
+
+The fitness landscape shows what the classification means for the community. `community_fitness_landscape()` evaluates the invasion fitness of rare mutants across the whole range of `lma` in the stand the resident creates at the singular strategy, and `community_plot_fitness_landscape()` draws it with the resident marked and a dashed line at zero, above which a mutant can invade.
+
+```{r, fig.alt = "Invasion fitness of rare mutants against lma, on a log axis, in the stand created by a resident at the singular strategy. Fitness is strongly negative for mutants with lower lma than the resident, zero at the resident, and positive for mutants with higher lma, peaking well above the resident."}
+attractor <- community_fitness_landscape(attractor, n_evals = 31)
+community_plot_fitness_landscape(attractor)
+```
+
+```{r, include = FALSE}
+mutants <- attractor$fitness_points[!attractor$fitness_points$resident, ]
+below <- mutants[mutants$lma < lma_star, ]
+above <- mutants[mutants$lma > lma_star, ]
+peak <- mutants[which.max(mutants$fitness), ]
+stopifnot(all(below$fitness < 0), all(above$fitness > 0))
+```
+
+On the scale of the whole trait range the landscape is lopsided. Every sampled mutant with lower `lma` than the resident has negative invasion fitness, and every sampled mutant with higher `lma` has positive invasion fitness, the highest at `lma` = `r fmt(peak$lma)`, where the log of its lifetime offspring per seed is `r fmt(peak$fitness)`. A fitness minimum at the resident and a landscape that falls away below it can both be true only if the minimum is very narrow, and it is. The community carries its invasion fitness as a function of the mutant's traits, so it can be read as close to the resident as we like:
+
+```{r}
+offset <- c(-0.01, -0.001, 0.001, 0.01)
+fitness_nearby <- sapply(lma_star * (1 + offset), function(lma) {
+  as.numeric(attractor$fitness_function(trait_matrix(lma, "lma")))
+})
+data.frame(offset, fitness = signif(fitness_nearby, 3))
+```
+
+```{r, include = FALSE}
+stopifnot(fitness_nearby[2:4] > 0, fitness_nearby[1] < 0)
+```
+
+A mutant whose `lma` differs from the resident's by 0.1% can invade on either side, as a fitness minimum requires, but one 1% lower cannot, whereas one 1% higher invades more easily still. So the branching the local test predicts would have to begin within a fraction of a percent of the resident, and what the landscape shows more plainly is that the stand a resident at the attractor builds leaves room for a strategy with costlier, longer-lived leaves. The single-species attractor is therefore not the end of the story: the next step is to add a second resident and ask where the pair evolves to.
+
+## Where to go next
+
+The same functions take more than one trait (`bounds(lma = ..., hmat = ...)` and a two-column `trait_matrix()`) and more than one resident, in which case `community_solve_singularity()` looks for a coalition of residents that are singular together. `community_canonical_equation()` follows the evolutionary trajectory itself through time rather than solving for its end point, branching where it reaches a branching point, and `assembler_run()` builds communities by repeated invasion. The [adaptive-dynamics pages](https://traitecoevo.github.io/overstorey/theory/adaptive-dynamics.html) of the plant family's documentation work through these on plant and on simple reference models whose answers are known in closed form.
