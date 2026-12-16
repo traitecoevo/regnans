@@ -84,7 +84,7 @@ classification
 stopifnot(classification$convergence_stable, !classification$evolutionarily_stable)
 ```
 
-The Jacobian is `r fmt(classification$jacobian)`, so the singular strategy at `lma` = `r fmt(lma_star, 4)` is convergence stable: evolution in small steps approaches it from either side, which makes it an attractor. The Hessian, though, is `r fmt(classification$hessian)`, positive, so the resident sits at a local minimum of invasion fitness, where mutants differing from it by very little can invade on either side, and the strategy is classified as a `r classification$classification`. Evolution brings the population to this point and is expected to split it there into two.
+The Jacobian is `r fmt(classification$jacobian)`, so the singular strategy at `lma` = `r fmt(lma_star, 4)` is convergence stable: evolution in small steps approaches it from either side, which makes it an attractor. The Hessian, though, is `r fmt(classification$hessian)`, positive, so the resident sits at a local minimum of invasion fitness, where mutants differing from it by very little can invade on either side, and the strategy is classified as a `r classification$classification`. Evolution brings the population to this point, and by this local test a population there can be invaded from both sides and so split in two. The landscape below shows how far from the resident that holds.
 
 ## The fitness landscape around the attractor
 
@@ -103,7 +103,21 @@ peak <- mutants[which.max(mutants$fitness), ]
 stopifnot(all(below$fitness < 0), all(above$fitness > 0))
 ```
 
-On the scale of the whole trait range the landscape is lopsided. Every sampled mutant with lower `lma` than the resident has negative invasion fitness, the nearest of them, `r fmt(100 * (1 - max(below$lma) / lma_star), 2)`% below the resident, included, so the minimum the Hessian measures is confined to a narrow neighbourhood of the resident. Every sampled mutant with higher `lma` has positive invasion fitness, the highest at `lma` = `r fmt(peak$lma)`, where the log of its lifetime offspring per seed is `r fmt(peak$fitness)`. The stand a resident at the attractor builds therefore leaves room for a strategy with costlier, longer-lived leaves, and the single-species attractor is not the end of the story: the next step is to add a second resident and ask where the pair evolves to.
+On the scale of the whole trait range the landscape is lopsided. Every sampled mutant with lower `lma` than the resident has negative invasion fitness, and every sampled mutant with higher `lma` has positive invasion fitness, the highest at `lma` = `r fmt(peak$lma)`, where the log of its lifetime offspring per seed is `r fmt(peak$fitness)`. A fitness minimum at the resident and a landscape that falls away below it can both be true only if the minimum is very narrow, and it is. The community carries its invasion fitness as a function of the mutant's traits, so it can be read as close to the resident as we like:
+
+```{r}
+offset <- c(-0.01, -0.001, 0.001, 0.01)
+fitness_nearby <- sapply(lma_star * (1 + offset), function(lma) {
+  as.numeric(attractor$fitness_function(trait_matrix(lma, "lma")))
+})
+data.frame(offset, fitness = signif(fitness_nearby, 3))
+```
+
+```{r, include = FALSE}
+stopifnot(fitness_nearby[2:4] > 0, fitness_nearby[1] < 0)
+```
+
+A mutant whose `lma` differs from the resident's by 0.1% can invade on either side, as a fitness minimum requires, but one 1% lower cannot, whereas one 1% higher invades more easily still. So the branching the local test predicts would have to begin within a fraction of a percent of the resident, and what the landscape shows more plainly is that the stand a resident at the attractor builds leaves room for a strategy with costlier, longer-lived leaves. The single-species attractor is therefore not the end of the story: the next step is to add a second resident and ask where the pair evolves to.
 
 ## Where to go next
 
