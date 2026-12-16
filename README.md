@@ -12,6 +12,25 @@ The [{plant}](https://github.com/traitecoevo/plant) package for R is an extensib
 > is required (see `.plant-interface-version`). Developer notes and build/test
 > commands live in [`AGENTS.md`](AGENTS.md).
 
+## A first example
+
+Starting from plant's FF16 model, this finds where leaf mass per area (`lma`) evolves to in a stand of one species: it solves the resident's demographic equilibrium and follows the selection gradient to the singular strategy, then classifies that strategy (CSS, branching point, repeller or Garden of Eden).
+
+```r
+library(plant)
+library(regnans)
+
+community <- community_start(
+  bounds(lma = c(0.02, 0.6)),
+  model_support = list(p = plant_default_assembly_pars(),
+                       plant_control = plant_default_assembly_control())
+)
+attractor <- community_solve_singularity(community, x0 = 0.0825, tol = 1e-3)
+community_classify_singularity(attractor)
+```
+
+The vignette [From a plant run to an evolutionary attractor](vignettes/regnans.Rmd) (`vignette("regnans")`, if regnans was installed with `build_vignettes = TRUE`) works through this example step by step, with the fitness landscape around the attractor.
+
 ## What it does
 
 - **Resident demographic equilibrium** — `community_demography()`, with fixed-point iteration, a Newton–Broyden solver that carries its Jacobian between solves, `nleqslv`/`dfsane` root-finding and a hybrid.
@@ -82,19 +101,11 @@ To keep the board sortable, please:
 
 **Option 1, using `remotes::install_github`**
 
-The `{regnans}` package can be installed direct from GitHub using the [`remotes`](https://cran.r-project.org/web/packages/remotes/index.html) package:
+The `{regnans}` package can be installed direct from GitHub using the [`remotes`](https://cran.r-project.org/web/packages/remotes/index.html) package. This installs regnans 0.3.0 together with plant 3.0.0, the plant release it is built on:
 
 ```r
-remotes::install_github("traitecoevo/regnans", dependencies=TRUE)
+remotes::install_github("traitecoevo/regnans@v0.3.0")
 ```
-
-To install a specific (older) release, decide for the version number that you want to install in https://github.com/traitecoevo/regnans/releases  e.g.
-
-```r
-remotes::install_github("traitecoevo/regnans@v1.0.0", dependencies=TRUE)
-```
-
-with `"v1.0.0"` replaced by the appropriate version number.
 
 **Option 2, building from source**
 
