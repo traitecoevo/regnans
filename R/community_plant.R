@@ -139,6 +139,29 @@ plant_community_environment <- function(community) {
   env
 }
 
+## The plant Events every run of a community takes, from
+## `model_support$events`, or NULL where there are none: a harvest, a resource
+## pulse or a climate extreme, at fixed patch ages, in every patch. An Events
+## object is plain data, so it crosses to a worker as it is. All three runs a
+## community makes take it -- the resident's equilibrium runs, the resident run
+## behind invasion fitness (whose invaders meet the same events through
+## run_mutant(), which replays them), and invaders scored against an empty
+## community -- so the resident, its equilibrium and its invaders all live in
+## one disturbance regime. Anything that is not plant Events is refused rather
+## than run without: a community that carried a removal it never applied would
+## answer a different question from the one it was asked.
+plant_community_events <- function(community) {
+  ev <- community$model_support$events
+  if (is.null(ev)) {
+    return(NULL)
+  }
+  if (!inherits(ev, "Events")) {
+    stop("model_support$events must be plant Events, built with plant::events(); got an object of class ",
+         class(ev)[[1]])
+  }
+  ev
+}
+
 plant_community_hyperpar <- function(community) {
  if (is.null(community$model_support$hyperpar)) {
    hyperpar <- plant::param_hyperpar(community$model_support$p)
@@ -321,10 +344,12 @@ plant_community_make_demography_runner <- function(community) {
       if (length(community$model_support$frozen$ode_times) == 0L) {
         p <- plant_clear_ode_schedule(p)
       }
-      res <- run(p, env = plant_community_environment(community), control = ctrl)
+      res <- run(p, env = plant_community_environment(community), control = ctrl,
+                 events = plant_community_events(community))
     } else {
       p <- plant_clear_ode_schedule(p)
-      res <- run(p, env = plant_community_environment(community), control = ctrl, refine_schedule = TRUE)
+      res <- run(p, env = plant_community_environment(community), control = ctrl,
+                 events = plant_community_events(community), refine_schedule = TRUE)
     }
     p_new <- res$scenario$p
     offspring_production <- res$offspring_production
@@ -434,7 +459,8 @@ plant_community_update_fitness_function <- function(community) {
   if (length(p$strategies) > 0L) {
     # if there's a resident, use the saved environment to calculate mutant
     # fitness; run() replays the resident's schedule when p carries one
-    scm <- run(p, env = plant_community_environment(community), control = ctrl)$solver
+    scm <- run(p, env = plant_community_environment(community), control = ctrl,
+               events = plant_community_events(community))$solver
     community$resident_fitness <- log(scm$patch$net_reproduction_ratios)
     } else {
     community$resident_fitness <- numeric()
@@ -458,7 +484,8 @@ plant_community_update_fitness_function <- function(community) {
       # otherwise just run mutants with zero birth rate, integrating freely
       # (run() would otherwise take any schedule p carries)
       p_mutants <- plant_clear_ode_schedule(p_mutants)
-      res <- run(p_mutants, env = plant_community_environment(community), control = ctrl)
+      res <- run(p_mutants, env = plant_community_environment(community), control = ctrl,
+                 events = plant_community_events(community))
       log(res$net_reproduction_ratios)
     }
   }

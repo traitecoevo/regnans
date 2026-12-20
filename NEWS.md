@@ -1,3 +1,9 @@
+# regnans (development version)
+
+## New features
+
+* A plant community runs in the events its `model_support$events` names: plant `Events`, built with `plant::events()` (a `plant::harvest()`, a resource pulse, a climate extreme). Every run the community makes takes them: the resident's equilibrium runs, the resident run behind invasion fitness, whose invaders meet the same events through `plant::run_mutant()`, and invaders scored against an empty community. Before, an `events` entry in `model_support` was carried and silently ignored, so a community declared with a removal solved without one. Anything that is not plant `Events` is refused at `community_start()`.
+
 # regnans 0.3.0
 
 The first tagged release of regnans, built on plant 3.0.0, odelia 0.13.1 and phylloptim 0.42.4. It is installed with `remotes::install_github("traitecoevo/regnans@v0.3.0")`, which brings plant 3.0.0 with it.

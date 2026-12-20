@@ -32,7 +32,12 @@ defaults; \code{NULL} uses them all.}
 computed. See \code{\link{derivative_control}}.}
 
 \item{model_support}{Model support data passed to the harness (e.g. the
-\code{plant} parameters and control objects).}
+\code{plant} parameters and control objects). For the plant harness:
+\code{p}, the \code{Parameters}; \code{plant_control}; optionally
+\code{environment}, a plain-data description of the environment (see
+\code{\link{harness_plant}}); and optionally \code{events}, plant
+\code{Events} (\code{plant::events()}, e.g. a \code{plant::harvest()}) that
+every run of the community takes.}
 
 \item{harness}{A model harness wiring the community to a demographic
 backend (see \code{\link{harness_plant}}); defaults to the \code{plant} SCM.}
