@@ -188,3 +188,12 @@ test_that("a landscape refuses bounds that are not finite on the trait scale", {
                                            bounds = bounds(x = c(-Inf, 2))),
                "finite bounds")
 })
+
+test_that("batch_size is a whole number of at least 1, or Inf for every mutant in one patch", {
+  expect_identical(fitness_landscape_control()$batch_size, 1L)
+  expect_identical(fitness_landscape_control(list(batch_size = 4))$batch_size, 4)
+  expect_identical(fitness_landscape_control(list(batch_size = Inf))$batch_size, Inf)
+  for (bad in list(NA, 0, -1, 2.5, "a", c(1, 2))) {
+    expect_error(fitness_landscape_control(list(batch_size = bad)), "batch_size must be")
+  }
+})

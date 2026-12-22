@@ -180,6 +180,14 @@ harness_fd <- function(harness) {
 ##' `community_start(model_support = ...)`, built for the same model
 ##' (\code{\link{plant_default_assembly_pars}(model = )}).
 ##'
+##' Events (\code{model_support$events}, built with \code{plant::events()}:
+##' a \code{plant::harvest()}, a resource pulse, a climate extreme) are passed
+##' to every run the community makes: the resident's equilibrium runs, the
+##' resident run behind invasion fitness, whose invaders meet the same events
+##' through \code{plant::run_mutant()}, and invaders scored against an empty
+##' community. plant recommends the birth-date coordinate for heavy removals,
+##' which \code{\link{plant_default_assembly_control}} already uses.
+##'
 ##' The resident equilibrium is found by fixed-point iteration for FF16 and by
 ##' Newton's method for TF24, whose one-generation map overcompensates: from a
 ##' sparse stand it overshoots to a dense one, which crashes, and iteration

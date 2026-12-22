@@ -146,6 +146,10 @@ singularity_gradient_fn <- function(community, m = 1L, birth_rate = NULL, probe 
     last_g <<- as.numeric(out$selection_gradient)
     last_g
   }
+  ## the bounds a stencil over the stacked resident traits must stay inside
+  ## (stencil_bounds()), and the number of residents they are repeated for
+  attr(fn, "bounds") <- community$bounds
+  attr(fn, "m") <- m
   attr(fn, "points") <- points
   attr(fn, "environment_points") <- environment_points
   attr(fn, "last") <- function() last_community
@@ -534,12 +538,21 @@ community_solve_singularity <- function(community, x0 = NULL, bounds = NULL,
 ## degenerate -- two copies of one strategy, its split between them undefined
 ## -- and a model's equilibrium may not even be finite there. `reach` widens
 ## the test to that many steps (2: a stencil point of one resident can land
-## within a step of the other).
-residents_merged <- function(x, m, k, ctrl, reach = 1) {
+## within a step of the other). Given the community's `bounds`, a coordinate
+## whose stencil faces into the box from a bound (util_fd_sides()) reaches a
+## step further, because its far point is two steps from the resident and not
+## one.
+residents_merged <- function(x, m, k, ctrl, reach = 1, bounds = NULL) {
   none <- matrix(integer(0), 0L, 2L)
   if (m < 2L) return(none)
   xm <- matrix(x, m, k)
-  h <- reach * matrix(util_fd_step(x, ctrl$d_second, ctrl$eps_second), m, k)
+  h <- util_fd_step(x, ctrl$d_second, ctrl$eps_second)
+  steps <- rep(reach, length(h))
+  b <- if (reach > 1) stencil_bounds(bounds, ctrl, m)
+  if (!is.null(b)) {
+    steps <- steps + (util_fd_sides(as.numeric(x), h, b$lower, b$upper, refuse = FALSE) != 0L)
+  }
+  h <- matrix(steps * h, m, k)
   pairs <- which(upper.tri(diag(m)), arr.ind = TRUE)
   close <- apply(pairs, 1, function(p) all(abs(xm[p[1], ] - xm[p[2], ]) < pmax(h[p[1], ], h[p[2], ])))
   pairs[close, , drop = FALSE]

@@ -139,6 +139,29 @@ plant_community_environment <- function(community) {
   env
 }
 
+## The plant Events every run of a community takes, from
+## `model_support$events`, or NULL where there are none: a harvest, a resource
+## pulse or a climate extreme, at fixed patch ages, in every patch. An Events
+## object is plain data, so it crosses to a worker as it is. All three runs a
+## community makes take it -- the resident's equilibrium runs, the resident run
+## behind invasion fitness (whose invaders meet the same events through
+## run_mutant(), which replays them), and invaders scored against an empty
+## community -- so the resident, its equilibrium and its invaders all live in
+## one disturbance regime. Anything that is not plant Events is refused rather
+## than run without: a community that carried a removal it never applied would
+## answer a different question from the one it was asked.
+plant_community_events <- function(community) {
+  ev <- community$model_support$events
+  if (is.null(ev)) {
+    return(NULL)
+  }
+  if (!inherits(ev, "Events")) {
+    stop("model_support$events must be plant Events, built with plant::events(); got an object of class ",
+         class(ev)[[1]])
+  }
+  ev
+}
+
 plant_community_hyperpar <- function(community) {
  if (is.null(community$model_support$hyperpar)) {
    hyperpar <- plant::param_hyperpar(community$model_support$p)
@@ -268,6 +291,11 @@ plant_community_make_demography_runner <- function(community) {
   large_offspring_arriving_change <-
     community$demography_control$equilibrium_large_birth_rate_change
 
+  ## Ceiling on the refined schedule; see demographic_step_control(). NULL on a
+  ## community built before this option existed, which we read as "no ceiling".
+  max_nodes <- community$demography_control$equilibrium_max_nodes
+  if (is.null(max_nodes)) max_nodes <- Inf
+
   # traverse list of strategies and pull birth_rates
   last_arrival_rates <- purrr::map_dbl(
     p$strategies,
@@ -285,13 +313,22 @@ plant_community_make_demography_runner <- function(community) {
   counter <- 1L
   # on a frozen discretisation every run replays it, never refining
   frozen <- !is.null(community$model_support$frozen)
+  schedule_rebuilds <- 0L
 
   function(birth_rates) {
     # if a runner has diverged significantly in the last iteration then
     # reset the schedule to it's defaults and rebuild
-    if (!frozen && any(abs(birth_rates - last_arrival_rates) > large_offspring_arriving_change)) {
+    if (!frozen && demography_schedule_needs_reset(birth_rates, last_arrival_rates,
+                                                  large_offspring_arriving_change)) {
       p$node_schedule_times <- default_schedule_times
+      schedule_rebuilds <<- schedule_rebuilds + 1L
     }
+    ## Compare against the *previous* evaluation, not against the seed. Without
+    ## this write-back the comparison above is made against the birth rate the
+    ## runner was built with for the whole life of the runner, so a solve seeded
+    ## far from its equilibrium discards its refined schedule on every single
+    ## iteration.
+    last_arrival_rates <<- birth_rates
 
     # set birth rates
     for (i in seq_along(p$strategies)) {
@@ -307,13 +344,32 @@ plant_community_make_demography_runner <- function(community) {
       if (length(community$model_support$frozen$ode_times) == 0L) {
         p <- plant_clear_ode_schedule(p)
       }
-      res <- run(p, env = plant_community_environment(community), control = ctrl)
+      res <- run(p, env = plant_community_environment(community), control = ctrl,
+                 events = plant_community_events(community))
     } else {
       p <- plant_clear_ode_schedule(p)
-      res <- run(p, env = plant_community_environment(community), control = ctrl, refine_schedule = TRUE)
+      res <- run(p, env = plant_community_environment(community), control = ctrl,
+                 events = plant_community_events(community), refine_schedule = TRUE)
     }
     p_new <- res$scenario$p
     offspring_production <- res$offspring_production
+
+    ## Fail fast rather than allocate. `refine_schedule()` is capped at
+    ## `schedule_nsteps` bisection passes per call, but the runner carries the
+    ## refined schedule into the next call, so across `equilibrium_nsteps`
+    ## iterations there is no ceiling at all -- and the patch's footprint grows
+    ## super-linearly in node count. A strategy in a region where the
+    ## refinement error never falls below `schedule_eps` will therefore consume
+    ## memory until the machine gives out, without raising anything.
+    n_nodes <- max(lengths(p_new$node_schedule_times))
+    if (n_nodes > max_nodes) {
+      stop(sprintf(paste0("node schedule reached %d nodes (ceiling %s): the ",
+                          "refinement error is not falling below ",
+                          "schedule_eps for this strategy. Traits are ",
+                          "probably outside the region where a stand has an ",
+                          "equilibrium; see equilibrium_max_nodes."),
+                   n_nodes, format(max_nodes)))
+    }
 
 
     # (ANDREW) Double arrow modifies counter in parent environment..
@@ -375,6 +431,12 @@ plant_community_demography_runner_cleanup <- function(community, runner, converg
 
   attr(community, "progress") <- util_rbind_list(e$history)
   attr(community, "converged") <- converged
+  ## How many times the integration schedule was thrown away and rebuilt from
+  ## its defaults. Diagnostic rather than result, but the cheapest signal there
+  ## is that a solve is being seeded badly: rebuilding costs several times a
+  ## plain run, so a count anywhere near the iteration count means the birth
+  ## rate is jumping about and the solve wants a better starting point.
+  attr(community, "schedule_rebuilds") <- e$schedule_rebuilds
   community
 }
 
@@ -397,32 +459,55 @@ plant_community_update_fitness_function <- function(community) {
   if (length(p$strategies) > 0L) {
     # if there's a resident, use the saved environment to calculate mutant
     # fitness; run() replays the resident's schedule when p carries one
-    scm <- run(p, env = plant_community_environment(community), control = ctrl)$solver
+    scm <- run(p, env = plant_community_environment(community), control = ctrl,
+               events = plant_community_events(community))$solver
     community$resident_fitness <- log(scm$patch$net_reproduction_ratios)
     } else {
     community$resident_fitness <- numeric()
   }
 
-  community$fitness_function <- 
+  ## How many mutants are integrated in ONE patch. See
+  ## `fitness_landscape_control()` for why this is not simply "all of them":
+  ## `plant::add_mutant()` gives every mutant the resident's *refined* node
+  ## schedule, and the patch's memory footprint grows super-linearly in its
+  ## total node count, so a batch of k mutants costs far more than k times one.
+  batch <- community_fitness_control(community)$batch_size
+  ## Inf is every mutant in one patch; a control saved before the setting
+  ## existed has none, and takes one at a time
+  batch <- if (length(batch) == 1L && is.infinite(batch)) .Machine$integer.max else
+    max(1L, as.integer(batch))
+
+  run_batch <- function(traits) {
+    p_mutants <- plant::add_mutant(p, traits, hyperpar,
+      birth_rate = rep(0, nrow(traits)))
+
+    if (length(p$strategies) > 0L) {
+      scm$run_mutant(p_mutants)
+      log(scm$patch$net_reproduction_ratios)
+    } else {
+      # otherwise just run mutants with zero birth rate, integrating freely
+      # (run() would otherwise take any schedule p carries)
+      p_mutants <- plant_clear_ode_schedule(p_mutants)
+      res <- run(p_mutants, env = plant_community_environment(community), control = ctrl,
+                 events = plant_community_events(community))
+      log(res$net_reproduction_ratios)
+    }
+  }
+
+  community$fitness_function <-
     function(x) {
       traits <- trait_matrix(x, community$trait_names)
-
-      p_mutants <- plant::add_mutant(p, traits, hyperpar,
-        birth_rate = rep(0, nrow(traits)))
-      
-      if (length(p$strategies) > 0L) {
-        scm$run_mutant(p_mutants)
-        ret <- log(scm$patch$net_reproduction_ratios)
-      } else {
-        # otherwise just run mutants with zero birth rate, integrating freely
-        # (run() would otherwise take any schedule p carries)
-        p_mutants <- plant_clear_ode_schedule(p_mutants)
-        res <- run(p_mutants, env = plant_community_environment(community), control = ctrl)
-        ret <- log(res$net_reproduction_ratios)
+      n <- nrow(traits)
+      if (n <= batch) {
+        return(run_batch(traits))
       }
-      
-    ret
-  }
+      idx <- split(seq_len(n), ceiling(seq_len(n) / batch))
+      ret <- numeric(n)
+      for (i in idx) {
+        ret[i] <- run_batch(traits[i, , drop = FALSE])
+      }
+      ret
+    }
 
   ## plant's rare-mutant derivative (plant#650 E2), where the harness asks for
   ## it and there is a resident to hold the canopy at; harness_fd() fills the
@@ -431,8 +516,9 @@ plant_community_update_fitness_function <- function(community) {
   if (identical(community$harness$fitness_gradient, "model") && length(p$strategies) > 0L) {
     f <- community$fitness_function
     trait_names <- community$trait_names
+    bounds <- community$bounds
     community$fitness_derivatives$gradient <- function(y, control) {
-      plant_mutant_gradient(scm, p, hyperpar, y, trait_names, f, control)
+      plant_mutant_gradient(scm, p, hyperpar, y, trait_names, f, control, bounds = bounds)
     }
   }
 
@@ -451,7 +537,7 @@ plant_community_update_fitness_function <- function(community) {
 ## other columns still plant's: plant is asked for every column it has, which
 ## costs the sweep nothing more, since a sweep yields them all. plant refuses
 ## the height coordinate itself, by name.
-plant_mutant_gradient <- function(scm, p, hyperpar, y, trait_names, f, control) {
+plant_mutant_gradient <- function(scm, p, hyperpar, y, trait_names, f, control, bounds = NULL) {
   n <- nrow(y)
   k <- length(trait_names)
   p_mutants <- plant::add_mutant(p, trait_matrix(y, trait_names), hyperpar, birth_rate = rep(0, n))
@@ -476,13 +562,13 @@ plant_mutant_gradient <- function(scm, p, hyperpar, y, trait_names, f, control) 
   bad <- plant::stand_gradient_refused(sg)[metrics] | !is.finite(value) |
     !is.finite(rowSums(out[, !missing, drop = FALSE]))
   if (any(bad)) {
-    fd <- fd_fitness_gradient(f, y[bad, , drop = FALSE], control)
+    fd <- fd_fitness_gradient(f, y[bad, , drop = FALSE], control, bounds = bounds)
     out[bad, ] <- fd
     value[bad] <- as.numeric(f(y[bad, , drop = FALSE]))
   }
   if (any(missing) && any(!bad)) {
     out[!bad, missing] <- fd_fitness_gradient(f, y[!bad, , drop = FALSE], control,
-                                              cols = which(missing))
+                                              cols = which(missing), bounds = bounds)
   }
   attr(out, "value") <- value
   out

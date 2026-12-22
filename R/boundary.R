@@ -959,7 +959,8 @@ boundary_check_away <- function(community, y, what, stop = TRUE) {
   m <- nrow(community$traits)
   k <- length(community$trait_names)
   x <- rbind(community$traits, y, deparse.level = 0)
-  near <- residents_merged(as.numeric(x), m + 1L, k, community_derivative_control(community), reach = 2)
+  near <- residents_merged(as.numeric(x), m + 1L, k, community_derivative_control(community), reach = 2,
+                           bounds = community$bounds)
   near <- near[near[, 2] == m + 1L, , drop = FALSE]
   if (nrow(near) == 0L) return(TRUE)
   if (!stop) return(FALSE)

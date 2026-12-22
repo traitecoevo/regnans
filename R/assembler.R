@@ -233,7 +233,8 @@ assembler_evolve <- function(obj) {
 evolve_merged <- function(community, eps_too_close = 0) {
   m <- nrow(community$traits)
   pairs <- residents_merged(as.numeric(community$traits), m, length(community$trait_names),
-                            community_derivative_control(community), reach = 2)
+                            community_derivative_control(community), reach = 2,
+                            bounds = community$bounds)
   if (m >= 2L && eps_too_close > 0) {
     tf <- community_trait_transform(community)
     z <- tf$fwd(community$traits)

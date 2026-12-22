@@ -13,7 +13,7 @@ derivative_control(control = NULL)
 A list with elements \code{d_gradient}, \code{eps_gradient},
 \code{r_gradient}, \code{d_second}, \code{eps_second}, \code{r_hessian},
 \code{r_jacobian}, \code{d_parameter}, \code{eps_parameter},
-\code{r_parameter}, \code{resident_jacobian}.
+\code{r_parameter}, \code{resident_jacobian}, \code{respect_bounds}.
 }
 \description{
 Control how derivatives are computed.
@@ -66,6 +66,24 @@ differentiated at a fixed resident environment, at the
 \code{*_second} steps. Each point is then one run of the model at given
 traits and densities, with no equilibrium solve, and its accuracy does not
 depend on solving anything to the cube of the step.
+
+\code{respect_bounds} keeps every stencil over trait values inside the
+community's bounds. A trait within a step of a bound (a resident sitting
+on the edge of the box, say) is differenced by a second-order one-sided
+stencil that faces into the box, in place of the central one that would
+ask the model for a trait outside it; the step is not shrunk, and bounds
+too narrow to hold the stencil are an error. A trait whose central stencil
+fits is differenced exactly as it would be without bounds, and so is a
+point that is itself outside them. This covers the mutant gradient and
+Hessian, the resident Jacobian in both forms and the resident block of
+the coexistence-boundary Jacobian; parameter stencils have no bounds. The
+bounds are the community's when the derivative is asked for. Because a
+stencil facing in from a bound reaches two steps from a resident where a
+central one reaches one, residents within three steps of each other, and
+not two, are too close for a Jacobian across them when one is that near
+a bound. Further Richardson levels (\code{r_gradient} and the like above
+2) cancel the odd powers of the step a one-sided difference has.
+\code{FALSE} uses central stencils everywhere.
 }
 \author{
 Daniel Falster

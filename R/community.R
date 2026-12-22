@@ -16,7 +16,12 @@
 ##' @param derivative_control List controlling how derivatives of fitness are
 ##' computed. See \code{\link{derivative_control}}.
 ##' @param model_support Model support data passed to the harness (e.g. the
-##' \code{plant} parameters and control objects).
+##' \code{plant} parameters and control objects). For the plant harness:
+##' \code{p}, the \code{Parameters}; \code{plant_control}; optionally
+##' \code{environment}, a plain-data description of the environment (see
+##' \code{\link{harness_plant}}); and optionally \code{events}, plant
+##' \code{Events} (\code{plant::events()}, e.g. a \code{plant::harvest()}) that
+##' every run of the community takes.
 ##' @param harness A model harness wiring the community to a demographic
 ##' backend (see \code{\link{harness_plant}}); defaults to the \code{plant} SCM.
 ##' @param trait_scale How trait space is spaced/searched during assembly:
@@ -46,6 +51,11 @@ community_start <- function(bounds,
   ## working unchanged, for the model its parameters were built for: the
   ## harness's defaults (equilibrium solver, gradient source) differ by model.
   p_model <- plant_parameters_model(model_support$p)
+  ## Events are checked here, where they are declared, rather than first at a
+  ## run several solves later.
+  if (!is.null(model_support$events)) {
+    plant_community_events(list(model_support = model_support))
+  }
   if (is.null(harness)) {
     harness <- harness_plant(p_model)
   }
@@ -179,7 +189,8 @@ community_reset <- function(community) {
   community$selection_gradient <- NULL
   ## the record of the last solve describes the residents (and model) that
   ## were there, not these
-  for (a in c("converged", "progress", "solver", "evaluations", "singularity")) {
+  for (a in c("converged", "progress", "solver", "evaluations", "singularity",
+              "excluded", "schedule_rebuilds", "sol")) {
     attr(community, a) <- NULL
   }
   ## the equilibrium solver's warm-start state describes the residents that
