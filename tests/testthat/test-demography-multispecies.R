@@ -191,7 +191,9 @@ test_that("the budget of a call covers the solves a derivative makes, one call a
                           derivative_control = derivative_control(list(resident_jacobian = "stencil"))) |>
     community_add(trait_matrix(0.3, "x"), birth_rate = 100) |>
     community_demography()
-  expect_silent(J <- community_selection_gradient_jacobian(comm))
+  ## (no error and no warning: what the call logs is not this test's business,
+  ## and under R CMD check it logs to the console)
+  expect_no_warning(J <- expect_no_error(community_selection_gradient_jacobian(comm)))
   expect_true(is.finite(J[1, 1]))
 })
 
