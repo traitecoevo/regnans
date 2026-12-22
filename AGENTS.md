@@ -290,6 +290,20 @@ source of truth and list only live defects here.
 
 - `plant_community_check_for_inviable_strategies` still has a TODO to drop its
   direct plant dependency and reuse the community fitness functions.
+- **A plant resident at very low density is integrated on a node schedule that
+  refinement does not reach** (found 2026-12-23, FF16, two residents). After the
+  schedule is rebuilt from its defaults (a birth rate that jumps by more than
+  `equilibrium_large_birth_rate_change`, or the canonicalising pass), a resident
+  at a birth rate of 1e-3 to about 1 grew 15% an iteration where its invasion
+  fitness from the community's fitness function is -0.039, and only declined
+  again once it had become commoner. So the one-step growth of a rare resident
+  is not its invasion fitness, the equilibrium density of a rare coexisting
+  species depends on the route (7.3 before the rebuild, 11.6 after, in one
+  pair), and at such an equilibrium the rare resident's own fitness is not zero
+  (+0.004 there). The exclusion test (`equilibrium_exclusion_check`) asks the
+  fitness function and returns an exact zero, so it is not exposed to this; a
+  rare species that persists is. The cause is in how plant refines a schedule
+  for a species that contributes little, and is not addressed here.
 - `equilibrium_extinct_birth_rate` (`demographic_step_control()`, default `1e-3`)
   is an **absolute** birth rate, and it now decides who counts as extinct in
   `equilibrium_hybrid` as well as in the inviable-strategy check. Its meaning

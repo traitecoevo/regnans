@@ -146,6 +146,10 @@ singularity_gradient_fn <- function(community, m = 1L, birth_rate = NULL, probe 
     last_g <<- as.numeric(out$selection_gradient)
     last_g
   }
+  ## the bounds a stencil over the stacked resident traits must stay inside
+  ## (stencil_bounds()), and the number of residents they are repeated for
+  attr(fn, "bounds") <- community$bounds
+  attr(fn, "m") <- m
   attr(fn, "points") <- points
   attr(fn, "environment_points") <- environment_points
   attr(fn, "last") <- function() last_community

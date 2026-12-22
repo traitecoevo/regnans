@@ -69,12 +69,23 @@
 ##' traits and densities, with no equilibrium solve, and its accuracy does not
 ##' depend on solving anything to the cube of the step.
 ##'
+##' \code{respect_bounds} keeps every stencil over trait values inside the
+##' community's bounds. A trait within a step of a bound (a resident sitting
+##' on the edge of the box, say) is differenced by a second-order one-sided
+##' stencil that faces into the box, in place of the central one that would
+##' ask the model for a trait outside it; the step is not shrunk, and bounds
+##' too narrow to hold the stencil are an error. A trait whose central stencil
+##' fits is differenced exactly as it would be without bounds, and so is a
+##' point that is itself outside them. This covers the mutant gradient and
+##' Hessian and the resident Jacobian in both forms; parameter stencils have
+##' no bounds. \code{FALSE} uses central stencils everywhere.
+##'
 ##' @title Derivative settings
 ##' @param control A list of values to modify from the defaults.
 ##' @return A list with elements \code{d_gradient}, \code{eps_gradient},
 ##' \code{r_gradient}, \code{d_second}, \code{eps_second}, \code{r_hessian},
 ##' \code{r_jacobian}, \code{d_parameter}, \code{eps_parameter},
-##' \code{r_parameter}, \code{resident_jacobian}.
+##' \code{r_parameter}, \code{resident_jacobian}, \code{respect_bounds}.
 ##' @author Daniel Falster
 ##' @export
 derivative_control <- function(control = NULL) {
@@ -89,7 +100,8 @@ derivative_control <- function(control = NULL) {
     d_parameter   = 1e-3,
     eps_parameter = 1e-3,
     r_parameter   = 1L,
-    resident_jacobian = "stencil"
+    resident_jacobian = "stencil",
+    respect_bounds = TRUE
   )
 
   control <- as.list(control)
@@ -114,6 +126,10 @@ derivative_control <- function(control = NULL) {
     ret[[nm]] <- as.integer(v)
   }
   ret$resident_jacobian <- match.arg(ret$resident_jacobian, c("stencil", "implicit"))
+  if (!is.logical(ret$respect_bounds) || length(ret$respect_bounds) != 1L ||
+      is.na(ret$respect_bounds)) {
+    stop("respect_bounds must be TRUE or FALSE")
+  }
   ret
 }
 
@@ -126,6 +142,20 @@ fitness_derivative_names <- c("fitness_gradient", "fitness_hessian")
 community_derivative_control <- function(community) {
   ctrl <- community$derivative_control
   if (is.null(ctrl)) derivative_control() else ctrl
+}
+
+## The bounds a stencil over trait coordinates must stay inside: the
+## community's, on the raw trait scale, repeated for each of `m` residents in
+## the order of as.numeric(community$traits) (every resident's first trait,
+## then every resident's second, ...). NULL -- no bounds, every stencil
+## central -- when the community has none or
+## derivative_control(respect_bounds = FALSE) asks for the plain stencils.
+stencil_bounds <- function(bounds, ctrl, m = 1L) {
+  if (is.null(bounds) || isFALSE(ctrl$respect_bounds)) {
+    return(NULL)
+  }
+  list(lower = rep(as.numeric(bounds[, 1L]), each = m),
+       upper = rep(as.numeric(bounds[, 2L]), each = m))
 }
 
 ## Mutant points as a matrix with one row per point, following the convention
@@ -175,14 +205,15 @@ fd_fill_fitness_derivatives <- function(community) {
   der <- community$fitness_derivatives
   if (is.null(der)) der <- list()
   source <- character(0)
+  bounds <- community$bounds
   if (!is.function(der$gradient)) {
-    der$gradient <- function(y, control) fd_fitness_gradient(f, y, control)
+    der$gradient <- function(y, control) fd_fitness_gradient(f, y, control, bounds = bounds)
     source["fitness_gradient"] <- "finite difference"
   } else {
     source["fitness_gradient"] <- "model"
   }
   if (!is.function(der$hessian)) {
-    der$hessian <- function(y, control) fd_fitness_hessian(f, y, control)
+    der$hessian <- function(y, control) fd_fitness_hessian(f, y, control, bounds = bounds)
     source["fitness_hessian"] <- "finite difference"
   } else {
     source["fitness_hessian"] <- "model"
@@ -236,12 +267,13 @@ community_fitness_gradient <- function(community, y = community$traits) {
 ## The finite-difference gradient of f at each row of y, in the columns cols
 ## (all of them by default), the other columns held at the row's values. All
 ## rows' stencils go to f in one call.
-fd_fitness_gradient <- function(f, y, ctrl, cols = seq_len(ncol(y))) {
+fd_fitness_gradient <- function(f, y, ctrl, cols = seq_len(ncol(y)), bounds = NULL) {
   n <- nrow(y)
   k <- length(cols)
+  b <- stencil_bounds(bounds, ctrl)
   stencils <- lapply(seq_len(n), function(i) {
     gradient_points(y[i, cols], eps = ctrl$eps_gradient, d = ctrl$d_gradient,
-                    r = ctrl$r_gradient)
+                    r = ctrl$r_gradient, lower = b$lower[cols], upper = b$upper[cols])
   })
   embedded <- lapply(seq_len(n), function(i) {
     full <- matrix(y[i, ], nrow(stencils[[i]]), ncol(y), byrow = TRUE)
@@ -263,7 +295,7 @@ fd_fitness_gradient <- function(f, y, ctrl, cols = seq_len(ncol(y))) {
     m <- nrow(stencils[[i]])
     yi <- ff[pos + seq_len(m)]
     dim(yi) <- attr(stencils[[i]], "dim_y")
-    g[i, ] <- gradient_extrapolate(yi, stencils[[i]])
+    g[i, ] <- gradient_extrapolate(yi, stencils[[i]], y0 = ff[[i]])
     pos <- pos + m
   }
   attr(g, "value") <- ff[seq_len(n)]
@@ -301,9 +333,10 @@ community_fitness_hessian <- function(community, y = community$traits) {
   H
 }
 
-fd_fitness_hessian <- function(f, y, ctrl) {
+fd_fitness_hessian <- function(f, y, ctrl, bounds = NULL) {
+  b <- stencil_bounds(bounds, ctrl)
   util_hessian(f, y[1, ], d = ctrl$d_second, eps = ctrl$eps_second,
-               r = ctrl$r_hessian)
+               r = ctrl$r_hessian, lower = b$lower, upper = b$upper)
 }
 
 ##' Jacobian of the selection gradient with respect to the resident traits.
@@ -397,8 +430,10 @@ resident_jacobian <- function(gradient, x, ctrl) {
   evaluate <- function(points, step) {
     lapply(attr(gradient, "points")(points, step), function(g) c(g, attr(g, "birth_rate")))
   }
+  b <- gradient_stencil_bounds(gradient, ctrl)
   J <- util_jacobian(gradient, x, d = ctrl$d_second, eps = ctrl$eps_second,
-                     r = ctrl$r_jacobian, evaluate = evaluate)
+                     r = ctrl$r_jacobian, evaluate = evaluate,
+                     lower = b$lower, upper = b$upper)
   n <- length(x)
   structure(J[seq_len(n), , drop = FALSE],
             birth_rate_jacobian = J[-seq_len(n), , drop = FALSE])
@@ -461,8 +496,25 @@ implicit_resident_jacobian <- function(gradient, x, ctrl) {
 ## is where a harness that can differentiate its demography and the mixed
 ## second derivatives of its fitness would supply these blocks instead.
 fixed_environment_jacobian <- function(gradient, u, ctrl) {
+  ## the traits stay inside their bounds; the densities have none here (a
+  ## relative step never takes a positive density to zero)
+  b <- gradient_stencil_bounds(gradient, ctrl)
+  if (!is.null(b)) {
+    extra <- length(u) - length(b$lower)
+    b <- list(lower = c(b$lower, rep(-Inf, extra)), upper = c(b$upper, rep(Inf, extra)))
+  }
   util_jacobian(NULL, u, d = ctrl$d_second, eps = ctrl$eps_second, r = ctrl$r_jacobian,
-                evaluate = attr(gradient, "environment_points"))
+                evaluate = attr(gradient, "environment_points"),
+                lower = b$lower, upper = b$upper)
+}
+
+## The bounds on the stacked resident traits a gradient closure
+## (singularity_gradient_fn()) differentiates over; NULL for a closure that
+## carries none (one built by hand in a test) or when the control asks for
+## plain stencils.
+gradient_stencil_bounds <- function(gradient, ctrl) {
+  m <- attr(gradient, "m")
+  stencil_bounds(attr(gradient, "bounds"), ctrl, m = if (is.null(m)) 1L else m)
 }
 
 ## The community a stencil point is solved in. A solve's error enters a
@@ -721,7 +773,7 @@ harness_check_derivatives <- function(community, n_points = 5, tol_rel = 1e-4,
   }
   if ("fitness_gradient" %in% provides) {
     g_model <- community_fitness_gradient(community, y)
-    g_fd <- fd_fitness_gradient(f, y, reference)
+    g_fd <- fd_fitness_gradient(f, y, reference, bounds = community$bounds)
     for (i in seq_len(nrow(y))) {
       for (d in seq_len(k)) {
         add("fitness_gradient", i, trait_names[d], g_model[i, d], g_fd[i, d])
@@ -731,7 +783,7 @@ harness_check_derivatives <- function(community, n_points = 5, tol_rel = 1e-4,
   if ("fitness_hessian" %in% provides) {
     for (i in seq_len(nrow(y))) {
       H_model <- community_fitness_hessian(community, y[i, , drop = FALSE])
-      H_fd <- fd_fitness_hessian(f, y[i, , drop = FALSE], reference)
+      H_fd <- fd_fitness_hessian(f, y[i, , drop = FALSE], reference, bounds = community$bounds)
       for (d in seq_len(k)) {
         for (e in seq_len(k)) {
           add("fitness_hessian", i, paste(trait_names[d], trait_names[e], sep = ":"),
@@ -816,8 +868,9 @@ community_boundary_jacobian <- function(residual, u) {
 
   gradient <- singularity_gradient_fn(centre, m, probe = probe)
   attr(gradient, "prime")(centre)
+  bx <- gradient_stencil_bounds(gradient, ctrl)
   Jx <- util_jacobian(NULL, v$x, d = ctrl$d_second, eps = ctrl$eps_second, r = ctrl$r_jacobian,
-                      evaluate = attr(gradient, "points"))
+                      evaluate = attr(gradient, "points"), lower = bx$lower, upper = bx$upper)
   if (attr(gradient, "refused")() > 0L) {
     stop("community_boundary_jacobian: two residents are within the finite-difference step of each other, ",
          "so the Jacobian across them is undefined")

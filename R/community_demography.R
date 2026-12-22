@@ -50,8 +50,23 @@ demographic_step_control <- function(control=NULL) {
     # and "equilibrium_solve_newton" for TF24.
     equilibrium_solver_name = NULL,
     equilibrium_eps = 1e-5,
+    # CPU seconds (user + system, this process) one call to
+    # community_demography() may spend, counted across the solver and the
+    # canonicalising pass and checked before each run of the model. Exceeding
+    # it stops the solve with a condition of class "regnans_budget_exceeded".
+    # Inf: no check.
+    equilibrium_max_cpu = Inf,
     # iteration solver
     equilibrium_nsteps = 100,
+    # iteration solver, communities of several species (both off by default):
+    # test whether a species that has declined for `patience` iterations in a
+    # row is excluded -- set it aside, settle the others, and ask for its
+    # invasion fitness there -- and extrapolate a geometric approach to the
+    # equilibrium (Irons-Tuck, in log birth rate). See
+    # demography_solve_equilibrium_iteration().
+    equilibrium_exclusion_check = FALSE,
+    equilibrium_exclusion_patience = 10,
+    equilibrium_accelerate = FALSE,
     # runner: reset the integration schedule when birth rates jump more than this
     equilibrium_large_birth_rate_change = 10,
     # birth rate below which a species is treated as extinct
@@ -156,6 +171,7 @@ community_demography <- function(community){
   plant_log_assembler_state(community)
   
   if(nrow(community$traits) > 0L) {
+    community$demography_budget <- demography_budget(community$demography_control)
     community <- 
       switch(solver,
          model = demography_model_equilibrium(community),
@@ -177,6 +193,7 @@ community_demography <- function(community){
         is.null(community$model_support$frozen)) {
       community <- demography_canonicalise_schedule(community)
     }
+    community$demography_budget <- NULL
   }
 
   community_update_fitness_function(community)
@@ -237,6 +254,7 @@ demography_canonicalise_schedule <- function(community) {
   converged <- attr(community, "converged")
   rebuilds <- attr(community, "schedule_rebuilds")
   progress <- attr(community, "progress")
+  excluded <- attr(community, "excluded")
   community$model_support$node_schedule_times <- NULL
   community$model_support$node_schedule_ode_times <- NULL
   community$model_support$node_schedule_ode_step_sizes <- NULL
@@ -256,7 +274,79 @@ demography_canonicalise_schedule <- function(community) {
   ## seed rather than a constant.
   attr(out, "schedule_rebuilds") <-
     (if (is.null(rebuilds)) 0L else rebuilds) + attr(out, "schedule_rebuilds")
+  ## a species the first pass found excluded enters this one at zero and stays
+  ## there; the finding is the first pass's
+  if (length(excluded) > 0L) {
+    attr(out, "excluded") <- excluded
+  }
   out
+}
+
+## The CPU budget of one call to community_demography()
+## (demographic_step_control(equilibrium_max_cpu = )): NULL when there is
+## none, otherwise an environment holding the limit, the CPU clock at the
+## start and a count of model runs. An environment, so that the solver and the
+## canonicalising pass that follows it count against the same clock.
+demography_budget <- function(ctrl) {
+  limit <- ctrl$equilibrium_max_cpu
+  if (is.null(limit) || !is.finite(limit)) {
+    return(NULL)
+  }
+  if (!is.numeric(limit) || length(limit) != 1L || limit <= 0) {
+    stop("equilibrium_max_cpu must be a single positive number of seconds, or Inf")
+  }
+  budget <- new.env(parent = emptyenv())
+  budget$limit <- limit
+  budget$start <- demography_cpu_time()
+  budget$runs <- 0L
+  budget
+}
+
+demography_cpu_time <- function() {
+  p <- proc.time()
+  p[["user.self"]] + p[["sys.self"]]
+}
+
+## Called before each run of the model inside an equilibrium solve. Past the
+## budget it stops the solve with a classed condition, so that a caller can
+## tell a harness limit from a failure of the model and never receives an
+## unconverged equilibrium in place of an answer. One run of the model is not
+## interrupted: the check is between runs.
+demography_budget_check <- function(budget, birth_rates) {
+  if (is.null(budget)) {
+    return(invisible(NULL))
+  }
+  used <- demography_cpu_time() - budget$start
+  if (used > budget$limit) {
+    msg <- sprintf(paste0("The demographic equilibrium used %.1f s of CPU against its budget of %g s ",
+                          "(equilibrium_max_cpu) after %d runs of the model, at birth rates %s: ",
+                          "a limit of the harness, not a property of the model"),
+                   used, budget$limit, budget$runs,
+                   paste(signif(as.numeric(birth_rates), 6), collapse = ", "))
+    plant_log_eq(msg, stage = "budget")
+    cond <- structure(class = c("regnans_budget_exceeded", "error", "condition"),
+                      list(message = msg, call = NULL, budget = budget$limit, cpu = used,
+                           runs = budget$runs, birth_rate = as.numeric(birth_rates)))
+    ## kept, because a root-finder that calls the model from compiled code
+    ## reports an error in it as its own failure: demography_budget_resignal()
+    if (is.null(budget$condition)) {
+      budget$condition <- cond
+    }
+    stop(cond)
+  }
+  budget$runs <- budget$runs + 1L
+  invisible(NULL)
+}
+
+## Raise the budget's condition again if a solve has been stopped by it: a
+## root-finder (nleqslv, dfsane) catches an error in the function it is
+## solving and returns a failure of its own, which would otherwise be read as
+## the solver failing.
+demography_budget_resignal <- function(budget) {
+  if (!is.null(budget) && !is.null(budget$condition)) {
+    stop(budget$condition)
+  }
+  invisible(NULL)
 }
 
 ## This is the simplest update: it simply takes a single step
@@ -269,8 +359,36 @@ demography_single_step <- function(community) {
 }
 
   
-## This is the simplest equilbrium solver: it simply iterates the outgoing offspring
-## produced as incoming offspring arrival.  No attempt at projection is made.
+## Fixed-point iteration: the offspring produced at one set of birth rates are
+## the next set. With one species and the defaults that is all it does.
+##
+## Two additions serve communities of several species, each off unless its
+## control is set (demographic_step_control()).
+##
+## The exclusion test (equilibrium_exclusion_check). A species being excluded
+## approaches zero at the rate it declines, a few percent an iteration, so the
+## plain iteration needs hundreds of steps to say so. When a species has
+## declined for equilibrium_exclusion_patience iterations in a row the solver
+## sets it aside at zero, iterates the others to their equilibrium, and asks
+## the community's fitness function for the species' invasion fitness there.
+## If that is negative, the equilibrium without it is one it cannot invade:
+## the solve returns that, the species at zero and named in
+## attr(., "excluded"). Otherwise it is not excluded: the solver returns to
+## the state it set aside and does not test that species again. The verdict
+## is invasion fitness, the criterion every other part of the package uses,
+## and not a step of the map with the species put back at a low density: on
+## the plant SCM a resident at very low density is integrated on a node
+## schedule that refinement does not reach, and its one-step growth there was
+## measured at +15% where its invasion fitness is -0.039.
+##
+## The extrapolation (equilibrium_accelerate). Near a stable equilibrium the
+## iteration closes on it geometrically, slowly when two species are close to
+## neutral. After two successive plain steps that point the same way in log
+## birth rate and shrink, the next point is their Irons-Tuck extrapolate
+## (Anderson mixing of depth one). Convergence is only ever declared by the
+## map evaluated at a point, so a poor extrapolate costs iterations and cannot
+## give a false answer; steps that do not line up (a discretisation still
+## changing between runs) are left alone.
 demography_solve_equilibrium_iteration <- function(community) {
   
   check <- function(x_in, x_out, eps) {
@@ -290,19 +408,156 @@ demography_solve_equilibrium_iteration <- function(community) {
 
   ctrl <- community$demography_control
   birth_rates <- community$birth_rate
+  budget <- community$demography_budget
+  n <- length(birth_rates)
 
+  accelerate <- isTRUE(ctrl$equilibrium_accelerate)
+  exclusion <- isTRUE(ctrl$equilibrium_exclusion_check) && n > 1L
+  patience <- ctrl$equilibrium_exclusion_patience
+  if (is.null(patience)) patience <- 10
   runner <- community_make_demography_runner(community)
-  
+
+  declining <- integer(n)   # iterations in a row each species has declined
+  tested <- logical(n)      # shown to persist; not set aside again
+  excluded <- logical(n)
+  aside <- NULL             # an exclusion test in progress: which, state, phase
+  boundary <- NULL          # the equilibrium an excluded species leaves behind
+  chain <- 0L               # plain steps in a row, for the extrapolation
+  step_last <- NULL
+  converged <- FALSE
+
   for (i in seq_len(ctrl$equilibrium_nsteps)) {
+    demography_budget_check(budget, birth_rates)
     offspring_production <- runner(birth_rates)
-    converged <- check(birth_rates, offspring_production, ctrl$equilibrium_eps)
+    x_in <- birth_rates
+    x_out <- as.numeric(offspring_production)
+
+    converged <- check(x_in, x_out, ctrl$equilibrium_eps)
     birth_rates <- offspring_production
-    if (converged) {
-      break
+
+    if (!is.null(aside)) {
+      ## settling the others with the candidates at zero
+      if (converged) {
+        ## the others are at the equilibrium they have without the
+        ## candidates: can the candidates invade it?
+        cand <- aside$which
+        demography_budget_check(budget, birth_rates)
+        fitness <- demography_invasion_fitness(community, runner, cand)
+        viable <- cand
+        viable[cand] <- !(fitness < 0)
+        if (!any(viable)) {
+          excluded[cand] <- TRUE
+          plant_log_eq(sprintf("Species %s cannot invade the others' equilibrium (fitness %s): excluded",
+                               paste(which(cand), collapse = ", "),
+                               paste(signif(fitness, 3), collapse = ", ")),
+                       stage = "exclusion", excluded = which(cand), fitness = fitness)
+          boundary <- replace(x_out, cand, 0)
+          aside <- NULL
+          break
+        }
+        plant_log_eq(sprintf("Species %s can invade the others' equilibrium: not excluded",
+                             paste(which(viable), collapse = ", ")),
+                     stage = "exclusion", viable = which(viable), fitness = fitness)
+        converged <- FALSE
+        tested[viable] <- TRUE
+        birth_rates <- aside$state
+        aside <- NULL
+        declining[] <- 0L
+        chain <- 0L
+        next
+      }
+    } else {
+      if (converged) {
+        break
+      }
+      if (exclusion) {
+        ## a decline worth testing is far above the tolerance: a species
+        ## settling onto its equilibrium from above declines too, by less
+        ## each time
+        down <- x_in > 0 & x_out < x_in * (1 - 100 * ctrl$equilibrium_eps)
+        declining <- ifelse(down, declining + 1L, 0L)
+        cand <- declining >= patience & !tested
+        if (any(cand)) {
+          plant_log_eq(sprintf("Species %s declining for %d iterations: testing for exclusion",
+                               paste(which(cand), collapse = ", "), patience),
+                       stage = "exclusion", candidates = which(cand))
+          aside <- list(which = cand, state = x_out, phase = "settle")
+          birth_rates <- replace(x_out, cand, 0)
+          declining[] <- 0L
+          chain <- 0L
+          next
+        }
+      }
+    }
+
+    if (accelerate) {
+      live <- x_in > 0 & x_out > 0
+      step <- log(x_out[live]) - log(x_in[live])
+      chain <- chain + 1L
+      extrapolate <- demography_extrapolation(step, step_last, chain, live)
+      step_last <- structure(step, live = live)
+      if (!is.null(extrapolate)) {
+        birth_rates[live] <- x_out[live] * exp(extrapolate)
+        plant_log_eq(sprintf("Extrapolating %.1f steps ahead", attr(extrapolate, "steps")),
+                     stage = "extrapolate")
+        chain <- 0L
+        step_last <- NULL
+      }
     }
   }
 
-  community_demography_runner_cleanup(community, runner, converged)
+  res <- community_demography_runner_cleanup(community, runner, converged)
+  if (any(excluded)) {
+    ## the equilibrium the excluded species leave behind, each exactly at zero
+    res$birth_rate <- boundary
+    attr(res, "excluded") <- which(excluded)
+  } else if (!is.null(aside)) {
+    ## out of iterations part-way through a test: the species set aside are
+    ## returned where they stood, not at the zero they were being tested at
+    res$birth_rate[aside$which] <- aside$state[aside$which]
+  }
+  res
+}
+
+## The invasion fitness of the residents `cand` in the equilibrium the runner
+## has just reached with them at zero: the community as the runner leaves it,
+## its fitness function rebuilt, asked for their traits.
+demography_invasion_fitness <- function(community, runner, cand) {
+  at <- community_demography_runner_cleanup(community, runner, TRUE)
+  at$birth_rate[cand] <- 0
+  at <- community_update_fitness_function(at)
+  as.numeric(community_fitness_function(at)(at$traits[cand, , drop = FALSE]))
+}
+
+## The Irons-Tuck extrapolate of two successive plain steps of the iteration
+## in log birth rate, `step_last` then `step`: how much further to go along
+## `step`, as a vector to add to the log of the newest iterate; or NULL when
+## the two steps do not describe a geometric approach. For steps shrinking by
+## a factor lambda the remaining distance is step * lambda / (1 - lambda).
+## The steps must be small, point the same way (cosine above 0.9) and shrink;
+## the extrapolation is capped at 20 steps and at 0.2 in log birth rate.
+demography_extrapolation <- function(step, step_last, chain, live) {
+  if (chain < 2L || is.null(step_last) || !identical(attr(step_last, "live"), live) ||
+      length(step) == 0L) {
+    return(NULL)
+  }
+  step_last <- as.numeric(step_last)
+  size <- sqrt(sum(step^2))
+  size_last <- sqrt(sum(step_last^2))
+  if (!is.finite(size) || !is.finite(size_last) || size == 0 || size >= size_last ||
+      max(abs(step_last)) > 0.5) {
+    return(NULL)
+  }
+  if (sum(step * step_last) / (size * size_last) < 0.9) {
+    return(NULL)
+  }
+  v <- step - step_last
+  ahead <- -sum(step * v) / sum(v^2)
+  if (!is.finite(ahead) || ahead <= 0) {
+    return(NULL)
+  }
+  ahead <- min(ahead, 20, 0.2 / max(abs(step)))
+  structure(ahead * step, steps = ahead)
 }
 
 demography_solve_equilibrium_solve <- function(community,
@@ -370,7 +625,8 @@ demography_solve_equilibrium_solve <- function(community,
   max_offspring_arriving <- pmax(birth_rates * 100, 10000)
   target_of <- function(runner) {
     demography_solve_equilibrium_solve_target(runner, keep, logN,
-                                              min_offspring_arriving, max_offspring_arriving)
+                                              min_offspring_arriving, max_offspring_arriving,
+                                              budget = community$demography_budget)
   }
   x0 <- if (logN) log(birth_rates) else birth_rates
 
@@ -389,10 +645,25 @@ demography_solve_equilibrium_solve <- function(community,
   J0 <- if (!is.null(state) && identical(state$key, key)) state$jacobian else NULL
   ## in log density a Newton step is capped at a factor e^2 per iteration: from
   ## a cold start the uncapped step overflows, and the line search then crawls
+  budget <- community$demography_budget
   solve <- function(target, x, J0, require_converged = solver != "newton") {
-    util_nlsolve(x, target, tol = tol, maxit = maxit, solver = solver,
-                 require_converged = require_converged, J0 = J0,
-                 max_step = if (logN) 2 else Inf)
+    out <- tryCatch(
+      withCallingHandlers(
+        util_nlsolve(x, target, tol = tol, maxit = maxit, solver = solver,
+                     require_converged = require_converged, J0 = J0,
+                     max_step = if (logN) 2 else Inf),
+        ## a solver's complaint about a solve the budget stopped is noise
+        warning = function(w) {
+          if (!is.null(budget) && !is.null(budget$condition)) {
+            invokeRestart("muffleWarning")
+          }
+        }),
+      error = function(e) {
+        demography_budget_resignal(budget)
+        stop(e)
+      })
+    demography_budget_resignal(budget)
+    out
   }
 
   if (rounds == 0L) {
@@ -539,6 +810,10 @@ demography_solve_equilibrium_hybrid <- function(community) {
       silent = TRUE
       )
 
+    ## a solve stopped by its CPU budget is not a failed attempt to retry
+    if (inherits(attr(eq_solution, "condition"), "regnans_budget_exceeded")) {
+      stop(attr(eq_solution, "condition"))
+    }
     converged_sol <- !failed(eq_solution) && isTRUE(attr(eq_solution, "converged"))
 
     msg <- sprintf("Solve %d %s",
@@ -595,8 +870,8 @@ demography_solve_equilibrium_hybrid <- function(community) {
 
 ## Another layer of runner for the solver code:
 demography_solve_equilibrium_solve_target <- function(runner, keep, logN,
-                                               min_offspring_arriving, max_offspring_arriving
-                                               ) {
+                                               min_offspring_arriving, max_offspring_arriving,
+                                               budget = NULL) {
   force(runner)
   force(keep)
   force(logN)
@@ -622,6 +897,7 @@ demography_solve_equilibrium_solve_target <- function(runner, keep, logN,
       }
       x[too_high] <- max_offspring_arriving[too_high]
     }
+    demography_budget_check(budget, x)
     demography_solve_equilibrium_residual(unname(runner(x)), x, keep)
   }
 }

@@ -512,8 +512,9 @@ plant_community_update_fitness_function <- function(community) {
   if (identical(community$harness$fitness_gradient, "model") && length(p$strategies) > 0L) {
     f <- community$fitness_function
     trait_names <- community$trait_names
+    bounds <- community$bounds
     community$fitness_derivatives$gradient <- function(y, control) {
-      plant_mutant_gradient(scm, p, hyperpar, y, trait_names, f, control)
+      plant_mutant_gradient(scm, p, hyperpar, y, trait_names, f, control, bounds = bounds)
     }
   }
 
@@ -532,7 +533,7 @@ plant_community_update_fitness_function <- function(community) {
 ## other columns still plant's: plant is asked for every column it has, which
 ## costs the sweep nothing more, since a sweep yields them all. plant refuses
 ## the height coordinate itself, by name.
-plant_mutant_gradient <- function(scm, p, hyperpar, y, trait_names, f, control) {
+plant_mutant_gradient <- function(scm, p, hyperpar, y, trait_names, f, control, bounds = NULL) {
   n <- nrow(y)
   k <- length(trait_names)
   p_mutants <- plant::add_mutant(p, trait_matrix(y, trait_names), hyperpar, birth_rate = rep(0, n))
@@ -557,13 +558,13 @@ plant_mutant_gradient <- function(scm, p, hyperpar, y, trait_names, f, control) 
   bad <- plant::stand_gradient_refused(sg)[metrics] | !is.finite(value) |
     !is.finite(rowSums(out[, !missing, drop = FALSE]))
   if (any(bad)) {
-    fd <- fd_fitness_gradient(f, y[bad, , drop = FALSE], control)
+    fd <- fd_fitness_gradient(f, y[bad, , drop = FALSE], control, bounds = bounds)
     out[bad, ] <- fd
     value[bad] <- as.numeric(f(y[bad, , drop = FALSE]))
   }
   if (any(missing) && any(!bad)) {
     out[!bad, missing] <- fd_fitness_gradient(f, y[!bad, , drop = FALSE], control,
-                                              cols = which(missing))
+                                              cols = which(missing), bounds = bounds)
   }
   attr(out, "value") <- value
   out
