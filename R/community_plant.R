@@ -471,7 +471,11 @@ plant_community_update_fitness_function <- function(community) {
   ## `plant::add_mutant()` gives every mutant the resident's *refined* node
   ## schedule, and the patch's memory footprint grows super-linearly in its
   ## total node count, so a batch of k mutants costs far more than k times one.
-  batch <- max(1L, as.integer(community_fitness_control(community)$batch_size))
+  batch <- community_fitness_control(community)$batch_size
+  ## Inf is every mutant in one patch; a control saved before the setting
+  ## existed has none, and takes one at a time
+  batch <- if (length(batch) == 1L && is.infinite(batch)) .Machine$integer.max else
+    max(1L, as.integer(batch))
 
   run_batch <- function(traits) {
     p_mutants <- plant::add_mutant(p, traits, hyperpar,

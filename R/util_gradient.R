@@ -65,11 +65,16 @@ gradient_extrapolate <- function(y, pts, y0 = NULL) {
       a[, i] <- side[[i]] * (4 * y1[, i] - y2[, i] - 3 * y0) / dx[, i]
     }
   }
+  ## a central difference errs in even powers of the step (h^2, h^4, ...), a
+  ## one-sided one in every power from the second (h^2, h^3, ...), so halving
+  ## the step cancels the leading term with the factor 4^m for the one and
+  ## 2^(m + 1) for the other
+  onesided <- if (is.null(side)) rep(FALSE, n) else side != 0L
   for (m in seq_len(r - 1L)) {
-    four_m <- 4^m
+    factor <- ifelse(onesided, 2^(m + 1L), 4^m)
     a_next <- matrix(NA, r - m, n)
     for (i in seq_len(nrow(a_next))) {
-      a_next[i, ] <- (a[i + 1L, ] * four_m - a[i, ]) / (four_m - 1)
+      a_next[i, ] <- (a[i + 1L, ] * factor - a[i, ]) / (factor - 1)
     }
     a <- a_next
   }
@@ -86,37 +91,45 @@ gradient_extrapolate <- function(y, pts, y0 = NULL) {
 ## noise over it. A box too narrow for either stencil is an error.
 ## NULL bounds mean none, and every stencil is central; so is the stencil of
 ## a point that is itself outside the box.
-util_fd_sides <- function(x, h, lower = NULL, upper = NULL, reach = 2) {
+util_fd_sides <- function(x, h, lower = NULL, upper = NULL, reach = 2, refuse = TRUE) {
   n <- length(x)
   side <- integer(n)
   if (is.null(lower) && is.null(upper)) {
     return(side)
   }
+  ## the coordinates' names, for the error below: the point's own, or
+  ## failing that the bounds' (stencil_bounds() names them by trait)
+  nms <- names(x)
+  if (is.null(nms)) nms <- names(lower)
+  if (is.null(nms)) nms <- names(upper)
   lower <- if (is.null(lower)) rep(-Inf, n) else as.numeric(lower)
   upper <- if (is.null(upper)) rep(Inf, n) else as.numeric(upper)
   if (length(lower) != n || length(upper) != n) {
     stop("util_fd_sides: bounds must have one entry per coordinate")
   }
-  ## a point on the bound itself is inside the box, to rounding
+  ## a point on the bound itself is inside the box, to rounding: a trait
+  ## carried through a transform and back can sit a rounding error outside
   slack <- 1e-12 * pmax(1, abs(x))
   ## a point already outside the box is not being held to it by its caller
   ## (the canonical equation follows a runaway trait past the bounds), and is
   ## differenced centrally, as it always was
   within <- x >= lower - slack & x <= upper + slack
-  over <- within & x + h > upper + slack
-  under <- within & x - h < lower - slack
+  ## the slack is for where the centre is, not for where a stencil may go: no
+  ## point of a stencil is placed outside the bounds by any margin
+  over <- within & x + h > upper
+  under <- within & x - h < lower
   side[over & !under] <- -1L
   side[under & !over] <- 1L
   narrow <- (over & under) |
-    (side == -1L & x - reach * h < lower - slack) |
-    (side == 1L & x + reach * h > upper + slack)
-  if (any(narrow)) {
+    (side == -1L & x - reach * h < lower) |
+    (side == 1L & x + reach * h > upper)
+  if (any(narrow) && refuse) {
     i <- which(narrow)[[1L]]
-    nm <- names(x)[i]
+    nm <- nms[i]
     stop(sprintf(paste0("The bounds [%g, %g] on %s are too narrow for a finite-difference ",
                         "stencil of step %g at %g; reduce the step in derivative_control()"),
                  lower[i], upper[i],
-                 if (is.null(nm) || !nzchar(nm)) sprintf("coordinate %d", i) else nm,
+                 if (is.null(nm) || is.na(nm) || !nzchar(nm)) sprintf("coordinate %d", i) else nm,
                  h[i], x[i]), call. = FALSE)
   }
   side
@@ -157,12 +170,19 @@ util_fd_relative_step <- function(x, d, eps, r = 1L,
 }
 
 ## Richardson extrapolation over a list of estimates computed at successively
-## halved step sizes (all O(h^2) accurate), as in gradient_extrapolate().
-util_richardson <- function(est) {
+## halved step sizes (all O(h^2) accurate), as in gradient_extrapolate(). A
+## central difference errs in even powers of the step, so pass m cancels its
+## leading term with the factor 4^m; an entry that involves a one-sided
+## stencil (`onesided`, one value or an array the shape of an estimate) errs
+## in every power from the second, and takes 2^(m + 1).
+util_richardson <- function(est, onesided = FALSE) {
+  m <- 0L
   while (length(est) > 1L) {
+    m <- m + 1L
+    factor <- ifelse(onesided, 2^(m + 1L), 4^m)
     nxt <- vector("list", length(est) - 1L)
     for (i in seq_along(nxt)) {
-      nxt[[i]] <- (4 * est[[i + 1L]] - est[[i]]) / 3
+      nxt[[i]] <- (factor * est[[i + 1L]] - est[[i]]) / (factor - 1)
     }
     est <- nxt
   }
@@ -343,7 +363,8 @@ util_hessian_sided <- function(f, x, hs, side) {
     est[[t$k]][t$i, t$j] <- v
     est[[t$k]][t$j, t$i] <- v
   }
-  util_richardson(est)
+  ## an entry is one-sided if the stencil of either of its coordinates is
+  util_richardson(est, onesided = outer(side != 0L, side != 0L, "|"))
 }
 
 util_jacobian <- function(g, x, d = 1e-3, eps = 1e-3, r = 1L,
@@ -420,5 +441,6 @@ util_jacobian_sided <- function(x, h0, r, side, evaluate, step) {
     }
     est[[k]] <- J
   }
-  util_richardson(est)
+  ## column j is one-sided where coordinate j's stencil is
+  util_richardson(est, onesided = matrix(side != 0L, length(v0), n, byrow = TRUE))
 }

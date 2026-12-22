@@ -33,8 +33,9 @@ Options:
   \item \code{n_evals} --- number of fitness evaluations.
   \item \code{n_init} --- size of the initial design for \code{"bayesopt"}.
   \item \code{batch_size} --- how many mutants are integrated in one patch
-    by \code{community$fitness_function()}. See below; the default of 1 is
-    a memory ceiling, not a performance setting.
+    by \code{community$fitness_function()}: a whole number of at least 1,
+    or \code{Inf} for all of them. See below; the default of 1 is a memory
+    ceiling, not a performance setting.
 }
 }
 \section{Why \code{batch_size} defaults to 1}{

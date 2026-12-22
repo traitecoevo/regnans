@@ -560,11 +560,13 @@ canonical_integrate <- function(community, x0, control, tf, range_z, mutation_sd
     }
 
     ## two residents closer than the resident Jacobian can tell apart (two
-    ## finite-difference steps) are one phenotype: the rarer goes extinct, the
+    ## finite-difference steps, three where its stencil faces in from a
+    ## bound) are one phenotype: the rarer goes extinct, the
     ## converse of a branching, one at a time until none are that close
     repeat {
       mm <- length(lineage)
-      close <- residents_merged(as.numeric(tf$inv(matrix(z, mm, k))), mm, k, dctrl, reach = 2)
+      close <- residents_merged(as.numeric(tf$inv(matrix(z, mm, k))), mm, k, dctrl, reach = 2,
+                                bounds = community$bounds)
       if (nrow(close) == 0L) break
       involved <- sort(unique(as.vector(close)), decreasing = TRUE)   # a tie takes the newer
       i <- involved[which.min(k1$n[involved])]

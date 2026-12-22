@@ -75,8 +75,15 @@ ask the model for a trait outside it; the step is not shrunk, and bounds
 too narrow to hold the stencil are an error. A trait whose central stencil
 fits is differenced exactly as it would be without bounds, and so is a
 point that is itself outside them. This covers the mutant gradient and
-Hessian and the resident Jacobian in both forms; parameter stencils have
-no bounds. \code{FALSE} uses central stencils everywhere.
+Hessian, the resident Jacobian in both forms and the resident block of
+the coexistence-boundary Jacobian; parameter stencils have no bounds. The
+bounds are the community's when the derivative is asked for. Because a
+stencil facing in from a bound reaches two steps from a resident where a
+central one reaches one, residents within three steps of each other, and
+not two, are too close for a Jacobian across them when one is that near
+a bound. Further Richardson levels (\code{r_gradient} and the like above
+2) cancel the odd powers of the step a one-sided difference has.
+\code{FALSE} uses central stencils everywhere.
 }
 \author{
 Daniel Falster

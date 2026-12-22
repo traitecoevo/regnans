@@ -77,3 +77,21 @@ test_that("the equilibrium does not depend on the seed it was reached from", {
   expect_equal(as.numeric(far$birth_rate), as.numeric(near$birth_rate),
                tolerance = 1e-5)
 })
+
+test_that("a node schedule past equilibrium_max_nodes stops the solve, and batch_size = Inf runs (SCM)", {
+  skip_on_cran()
+  start <- function(batch_size = 1L) {
+    community_start(bounds(lma = c(0.01, 2)), model_support = assembly_model_support(30),
+                    fitness_control = fitness_landscape_control(list(batch_size = batch_size))) |>
+      community_add(trait_matrix(0.0825, "lma"), birth_rate = 200)
+  }
+  ## a ceiling under the default schedule's own length: the first run trips it
+  low <- start()
+  low$demography_control$equilibrium_max_nodes <- 10
+  expect_error(community_demography(low), "equilibrium_max_nodes")
+  ## every mutant in one patch gives the fitness that one at a time does
+  y <- trait_matrix(c(0.07, 0.0825, 0.1), "lma")
+  one <- community_demography(start())
+  all <- community_demography(start(batch_size = Inf))
+  expect_equal(all$fitness_function(y), one$fitness_function(y), tolerance = 1e-6)
+})

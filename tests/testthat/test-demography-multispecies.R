@@ -194,3 +194,146 @@ test_that("the budget of a call covers the solves a derivative makes, one call a
   expect_silent(J <- community_selection_gradient_jacobian(comm))
   expect_true(is.finite(J[1, 1]))
 })
+
+# ---- the exclusion test's corners (review of #118) ----------------------------
+
+test_that("a test that ends on the last iteration returns every species where it stood before it", {
+  ## species 2 has declined three times in a row by the fifth iteration and
+  ## is set aside there; whatever iteration the solve runs out on (during the
+  ## test, or on the run that ends it), neither species comes back at the
+  ## zero, or at the settling state, of the test
+  before <- lv_pair(A_coex, c(0.3, 0.9), list(equilibrium_nsteps = 5))
+  for (nsteps in 5:14) {
+    short <- lv_pair(A_coex, c(0.3, 0.9),
+                     list(equilibrium_exclusion_check = TRUE, equilibrium_exclusion_patience = 3,
+                          equilibrium_nsteps = nsteps))
+    expect_false(attr(short, "converged"))
+    expect_null(attr(short, "excluded"))
+    expect_gt(short$birth_rate[[2]], 0.7)
+    expect_lt(short$birth_rate[[1]], 0.3)
+  }
+  mid <- lv_pair(A_coex, c(0.3, 0.9),
+                 list(equilibrium_exclusion_check = TRUE, equilibrium_exclusion_patience = 3,
+                      equilibrium_nsteps = 7))
+  expect_equal(as.numeric(mid$birth_rate), as.numeric(before$birth_rate))
+})
+
+test_that("species that all decline together are tested one at a time, each against the other", {
+  ## both start above their carrying capacity and fall together; x = 0.2
+  ## cannot invade x = 0 (fitness -0.0011), and is the only one excluded
+  comm <- community_start(bounds(x = c(-3, 3)), trait_scale = "linear",
+                          harness = harness_dd99(r = 0.1, K0 = 500, sigma_C = 1.5, sigma_K = 1),
+                          demography_control = demographic_step_control(
+                            list(equilibrium_solver_name = "equilibrium_iteration",
+                                 equilibrium_exclusion_check = TRUE, equilibrium_nsteps = 500))) |>
+    community_add(trait_matrix(c(0, 0.2), "x"), birth_rate = c(400, 400)) |>
+    community_demography()
+  expect_true(attr(comm, "converged"))
+  expect_identical(attr(comm, "excluded"), 2L)
+  expect_equal(as.numeric(comm$birth_rate), c(500, 0), tolerance = 1e-3)
+  expect_lt(comm$resident_fitness[[2]], 0)
+})
+
+test_that("two species declining at once are not judged against a community missing the other", {
+  ## 1 and 2 coexist at 1 / 1.97 each; 3 cannot invade the pair (-0.005) but
+  ## can invade either alone (+0.01). 2 approaches its equilibrium from above
+  ## while 3 declines: tested together, 3 would be judged against 1 alone
+  A <- rbind(c(1, 0.97, 0.7),
+             c(0.97, 1, 0.7),
+             c(0.99, 0.99, 1))
+  tested <- lv_pair(A, c(0.3, 0.9, 0.05), list(equilibrium_exclusion_check = TRUE,
+                                               equilibrium_nsteps = 3000))
+  expect_true(attr(tested, "converged"))
+  expect_identical(attr(tested, "excluded"), 3L)
+  expect_equal(as.numeric(tested$birth_rate), c(1 / 1.97, 1 / 1.97, 0), tolerance = 3e-3)
+})
+
+test_that("a second species excluded once the first is gone is found in the same solve", {
+  ## 1 excludes 2 slowly (-0.03) and 3 fast (-0.2): with 3 set aside, 2 is
+  ## still being excluded, and is tested in its turn
+  A <- rbind(c(1, 0.5, 0.5),
+             c(1.03, 1, 0.5),
+             c(1.20, 1.20, 1))
+  tested <- lv_pair(A, c(0.2, 0.2, 0.5), list(equilibrium_exclusion_check = TRUE))
+  expect_true(attr(tested, "converged"))
+  expect_identical(attr(tested, "excluded"), c(2L, 3L))
+  expect_equal(as.numeric(tested$birth_rate), c(1, 0, 0), tolerance = 1e-5)
+  expect_lt(runs(tested), 60)
+})
+
+test_that("an exclusion found inside a test is dropped when the species tested persists", {
+  ## 1 starts far above its equilibrium and is tested first. Without it 3
+  ## excludes 2 (-0.05); but 1 invades 3 alone (+0.5), so it persists, and
+  ## with 1 there it is 3 that is excluded (1 and 2 coexist at 1 / 1.6)
+  A <- rbind(c(1, 0.6, 0.5),
+             c(0.6, 1, 1.05),
+             c(1.5, 0.5, 1))
+  tested <- lv_pair(A, c(1.6, 0.3, 0.3), list(equilibrium_exclusion_check = TRUE,
+                                              equilibrium_exclusion_patience = 2,
+                                              equilibrium_nsteps = 2000))
+  expect_true(attr(tested, "converged"))
+  expect_identical(attr(tested, "excluded"), 3L)
+  expect_equal(as.numeric(tested$birth_rate), c(1 / 1.6, 1 / 1.6, 0), tolerance = 1e-3)
+  progress <- attr(tested, "progress")
+  ## the test of 1 did happen, and found 2 excluded on the way: some run had
+  ## 1 and 2 both at zero
+  zeros <- vapply(progress, function(run) sum(run$`in` == 0), numeric(1))
+  expect_true(any(zeros == 2))
+})
+
+test_that("what one solve found excluded does not outlive it", {
+  tested <- lv_pair(A_excl, c(0.5, 0.5), list(equilibrium_exclusion_check = TRUE))
+  expect_identical(attr(tested, "excluded"), 2L)
+  ## the survivor alone
+  expect_null(attr(community_drop(tested, 2), "excluded"))
+  expect_null(attr(community_reset(tested), "excluded"))
+  ## the same residents solved again, this time without the test
+  again <- tested
+  again$birth_rate <- c(0.5, 0.5)
+  again$demography_control$equilibrium_exclusion_check <- FALSE
+  again$demography_control$equilibrium_nsteps <- 5
+  expect_null(attr(community_demography(again), "excluded"))
+})
+
+test_that("the budget is validated before it is read, and counts a single step", {
+  for (bad in list(NA, NaN, -Inf, "5", c(1, 2), 0)) {
+    expect_error(lv_pair(A_coex, c(0.3, 0.9), list(equilibrium_max_cpu = bad)),
+                 "single positive number")
+  }
+  ## at the control, and again at the solve for a control edited since
+  expect_error(demographic_step_control(list(equilibrium_max_cpu = NA)), "single positive number")
+  expect_error(demographic_step_control(list(equilibrium_exclusion_check = NA)), "TRUE or FALSE")
+  expect_error(demographic_step_control(list(equilibrium_accelerate = "yes")), "TRUE or FALSE")
+  expect_error(demographic_step_control(list(equilibrium_exclusion_patience = 0)), "positive whole number")
+  edited <- lv_pair(A_coex, c(0.3, 0.9))
+  edited$demography_control$equilibrium_max_cpu <- "5"
+  expect_error(community_demography(edited), "single positive number")
+  local_ticking_clock()
+  e <- tryCatch(lv_pair(A_coex, c(0.3, 0.9), list(equilibrium_max_cpu = 0.5), solver = "single_step"),
+                regnans_budget_exceeded = function(e) e)
+  expect_s3_class(e, "regnans_budget_exceeded")
+  expect_identical(e$runs, 0L)
+})
+
+test_that("each stencil point of a derivative has its own budget, not a share of one", {
+  ## on a clock that ticks once a reading, each solve of the Jacobian's
+  ## stencil reads it three times after starting and the stencil as a whole
+  ## eight: a budget of 3 holds each solve and not their sum
+  local_ticking_clock()
+  ticks <- function() demography_cpu_time()
+  comm <- community_start(bounds(x = c(-2, 2)), trait_scale = "linear",
+                          harness = harness_dd99(),
+                          demography_control = demographic_step_control(
+                            list(equilibrium_solver_name = "equilibrium_iteration")),
+                          derivative_control = derivative_control(list(resident_jacobian = "stencil"))) |>
+    community_add(trait_matrix(0.3, "x"), birth_rate = 100) |>
+    community_demography()
+  comm$demography_control$equilibrium_max_cpu <- 3
+  t0 <- ticks()
+  J <- community_selection_gradient_jacobian(comm)
+  expect_true(is.finite(J[1, 1]))
+  expect_gt(ticks() - t0, 3 + 1)
+  ## and the budget does bind a solve that does not fit it
+  comm$demography_control$equilibrium_max_cpu <- 2
+  expect_error(community_selection_gradient_jacobian(comm), class = "regnans_budget_exceeded")
+})

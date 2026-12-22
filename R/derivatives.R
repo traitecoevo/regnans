@@ -77,8 +77,15 @@
 ##' too narrow to hold the stencil are an error. A trait whose central stencil
 ##' fits is differenced exactly as it would be without bounds, and so is a
 ##' point that is itself outside them. This covers the mutant gradient and
-##' Hessian and the resident Jacobian in both forms; parameter stencils have
-##' no bounds. \code{FALSE} uses central stencils everywhere.
+##' Hessian, the resident Jacobian in both forms and the resident block of
+##' the coexistence-boundary Jacobian; parameter stencils have no bounds. The
+##' bounds are the community's when the derivative is asked for. Because a
+##' stencil facing in from a bound reaches two steps from a resident where a
+##' central one reaches one, residents within three steps of each other, and
+##' not two, are too close for a Jacobian across them when one is that near
+##' a bound. Further Richardson levels (\code{r_gradient} and the like above
+##' 2) cancel the odd powers of the step a one-sided difference has.
+##' \code{FALSE} uses central stencils everywhere.
 ##'
 ##' @title Derivative settings
 ##' @param control A list of values to modify from the defaults.
@@ -151,11 +158,22 @@ community_derivative_control <- function(community) {
 ## central -- when the community has none or
 ## derivative_control(respect_bounds = FALSE) asks for the plain stencils.
 stencil_bounds <- function(bounds, ctrl, m = 1L) {
+  ## bounds handed over with the control are the community's at the time of
+  ## the call, and stand over any a closure captured when it was built
+  if (!is.null(ctrl$bounds)) {
+    bounds <- ctrl$bounds
+  }
   if (is.null(bounds) || isFALSE(ctrl$respect_bounds)) {
     return(NULL)
   }
-  list(lower = rep(as.numeric(bounds[, 1L]), each = m),
-       upper = rep(as.numeric(bounds[, 2L]), each = m))
+  ## named by trait, and by resident where there are several, so that an
+  ## error about a stencil can say which coordinate it is
+  nm <- rownames(bounds)
+  if (!is.null(nm) && m > 1L) {
+    nm <- paste0(rep(nm, each = m), "[", rep(seq_len(m), length(nm)), "]")
+  }
+  list(lower = stats::setNames(rep(as.numeric(bounds[, 1L]), each = m), nm),
+       upper = stats::setNames(rep(as.numeric(bounds[, 2L]), each = m), nm))
 }
 
 ## Mutant points as a matrix with one row per point, following the convention
@@ -246,6 +264,9 @@ community_fitness_gradient <- function(community, y = community$traits) {
   k <- length(trait_names)
   y <- derivative_points(y, trait_names)
   ctrl <- community_derivative_control(community)
+  ## the bounds as they are now: the closure was built with the fitness
+  ## function and holds the bounds of that moment (stencil_bounds())
+  ctrl$bounds <- community$bounds
 
   g <- community_fitness_derivative(community, "fitness_gradient")(y, ctrl)
   value <- attr(g, "value")
@@ -323,6 +344,7 @@ community_fitness_hessian <- function(community, y = community$traits) {
   }
   k <- length(community$trait_names)
   ctrl <- community_derivative_control(community)
+  ctrl$bounds <- community$bounds
 
   H <- community_fitness_derivative(community, "fitness_hessian")(y, ctrl)
   if (!is.numeric(H) || length(H) != k * k) {
@@ -400,7 +422,7 @@ community_selection_gradient_jacobian <- function(community, birth_rate = NULL) 
   ## a caller asking for the Jacobian there has residents too close to tell
   ## apart)
   if (attr(gradient, "refused")() > 0L) {
-    near <- residents_merged(x, m, length(trait_names), ctrl, reach = 2)
+    near <- residents_merged(x, m, length(trait_names), ctrl, reach = 2, bounds = community$bounds)
     stop("community_selection_gradient_jacobian: ",
          if (nrow(near) > 0L)
            paste(sprintf("residents %d and %d", near[, 1], near[, 2]), collapse = "; ")
@@ -463,7 +485,8 @@ implicit_resident_jacobian <- function(gradient, x, ctrl) {
     return(undefined(m))
   }
   present <- is.finite(n) & n > 0
-  if (!all(present) && nrow(residents_merged(x, m, nx / m, ctrl, reach = 2)) > 0L) {
+  if (!all(present) && nrow(residents_merged(x, m, nx / m, ctrl, reach = 2,
+                                             bounds = attr(gradient, "bounds"))) > 0L) {
     attr(gradient, "refuse")()
     return(undefined(m))
   }

@@ -304,6 +304,15 @@ source of truth and list only live defects here.
   fitness function and returns an exact zero, so it is not exposed to this; a
   rare species that persists is. The cause is in how plant refines a schedule
   for a species that contributes little, and is not addressed here.
+- **Richardson extrapolation was wrong beyond two levels until 2026-12-23**: the
+  Hessian and the Jacobians used the factor 4 at every level. Fixed in
+  `util_richardson()`; results at the default levels (2, 1, 1) never depended
+  on it.
+- **`test-parallel.R` errors when the suite is run serially through
+  `devtools::test()`** (`TESTTHAT_PARALLEL=false`): its multisession workers
+  stop with "cycles in parent chains are not allowed". It passes in testthat's
+  parallel mode, which is how `devtools::test()` runs by default. Seen
+  2026-12-23, before and after that day's changes; not investigated.
 - `equilibrium_extinct_birth_rate` (`demographic_step_control()`, default `1e-3`)
   is an **absolute** birth rate, and it now decides who counts as extinct in
   `equilibrium_hybrid` as well as in the inviable-strategy check. Its meaning

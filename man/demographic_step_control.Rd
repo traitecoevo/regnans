@@ -2,40 +2,87 @@
 % Please edit documentation in R/community_demography.R
 \name{demographic_step_control}
 \alias{demographic_step_control}
-\title{Options controllings community assembly process.}
+\title{Settings for the demographic equilibrium}
 \usage{
 demographic_step_control(control = NULL)
 }
 \arguments{
-\item{control}{A list of values to modify from defaults.}
+\item{control}{A list of values to modify from the defaults.}
 }
 \value{
-A list with elements run_type, birth_type, birth_move_tol,
-compute_viable_fitness, n_mutants, n_immigrants, check_positive,
-vcv, check_inviable, dead_birth_rate, eps_too_close
+A list with one element for each option above.
 }
 \description{
-Controls how community assembly works.
+Settings for solving a community's demographic equilibrium.
 }
 \details{
-Returns a list. Passing in a list of value via \code{
-control} will override the defaults. Options include
-run_type determines whether population is stepped to
-demographic equilibrium ("to_equilibrium") or not ("single_step").
-"birth_type" determines sampling of new types -- "stochastic" or
-"maximum" (on fitness peak). With "stochastic" births,
-"n_mutants" and "n_immigrants" determine the frequency of
-resident mutations and immigrations from global pool.
-"vcv" is variance-covariance matrix for mutations.
-If "birth_move_tol" is trait distance
-within which we attempt to move an existing resident rather introduce
-a new type (this helps reduce the number of types).
-"compute_viable_fitness" asks whether to check bounds of viable
-trait space. "check_positive" determines whether the fitness of an
-invader is checked before it is introduced. If
-"check_inviable" causes dead residents to be removed when birth rate
-drops below "dead_birth_rate".
-"eps_too_close" is tolerance in trait values when searching for maxima.
+Returns the list \code{\link{community_demography}} reads from
+\code{community$demography_control}. Passing a list of values via
+\code{control} overrides the defaults; a name that is not an option is an
+error.
+
+\describe{
+  \item{\code{equilibrium_solver_name}}{the solver: \code{"model"} (the
+    equilibrium the harness supplies itself), \code{"single_step"},
+    \code{"equilibrium_iteration"}, \code{"equilibrium_solve_newton"},
+    \code{"equilibrium_solve_nleqslv"}, \code{"equilibrium_solve_dfsane"}
+    or \code{"equilibrium_hybrid"}. \code{NULL}, the default, is the
+    harness's own choice (see \code{\link{community_demography}}).}
+  \item{\code{equilibrium_eps}}{convergence tolerance on the birth rates,
+    absolute or relative (1e-5).}
+  \item{\code{equilibrium_max_cpu}}{CPU seconds (user and system, this
+    process) one call to \code{community_demography()} may spend, counted
+    across the solver and the canonicalising pass and checked before each
+    run of the model, so one run is never interrupted. Past it the solve
+    stops with a condition of class \code{regnans_budget_exceeded} (an
+    error), carrying the budget, the CPU used, the number of runs and the
+    last birth rates: a limit of the harness, and never an unconverged
+    equilibrium returned in place of an answer. Each solve a derivative
+    makes is its own call with its own budget. \code{Inf}, the default,
+    is no check.}
+  \item{\code{equilibrium_nsteps}}{the most runs of the model fixed-point
+    iteration makes (100), exclusion tests included.}
+  \item{\code{equilibrium_exclusion_check}}{fixed-point iteration, several
+    species. A species that has declined by more than 100
+    \code{equilibrium_eps} an iteration for
+    \code{equilibrium_exclusion_patience} iterations in a row is set aside
+    at zero, the others are solved to their equilibrium, and the species
+    is asked for its invasion fitness there. If negative it is excluded:
+    the solve returns that equilibrium, the species at exactly zero and
+    named in \code{attr(., "excluded")}. Otherwise every species returns
+    to where it stood and that one is not tested again. One species is
+    tested at a time, the fastest declining first, and the others'
+    equilibrium is found with the same test, so species excluded in turn
+    are all found. Off by default.}
+  \item{\code{equilibrium_exclusion_patience}}{iterations of decline
+    before a species is tested (10).}
+  \item{\code{equilibrium_accelerate}}{fixed-point iteration: follow two
+    successive steps in log birth rate that point the same way and shrink
+    by their Irons-Tuck extrapolate. Convergence is still declared only
+    by the map evaluated at a point. Off by default.}
+  \item{\code{equilibrium_large_birth_rate_change}}{a change in birth rate
+    between runs beyond which a plant integration schedule is rebuilt
+    from its defaults (10).}
+  \item{\code{equilibrium_extinct_birth_rate}}{the birth rate below which
+    a species is treated as extinct (1e-3).}
+  \item{\code{equilibrium_min_offspring_arriving},
+    \code{equilibrium_solver_logN},
+    \code{equilibrium_solver_try_keep}}{the root-finding solvers: the
+    birth rate below which a species is left out of the search, whether
+    to search in log birth rate, and whether to keep a species that more
+    than replaces itself at the start.}
+  \item{\code{equilibrium_discretisation_rounds}}{root-finding on a model
+    that re-chooses its discretisation at every run (plant): at most this
+    many solves on a frozen discretisation, each checked by one run that
+    refines it (5); 0 refines at every run.}
+  \item{\code{equilibrium_nattempts}}{rounds of the hybrid solver (5).}
+  \item{\code{equilibrium_max_nodes}}{a ceiling on the refined
+    node-introduction schedule of a plant run, per species (1500). A
+    strategy whose refinement error never falls below plant's
+    \code{schedule_eps} would otherwise add nodes until memory ran out;
+    past the ceiling the solve stops with an error. \code{Inf} disables
+    the check.}
+}
 }
 \author{
 Rich FitzJohn, Daniel Falster

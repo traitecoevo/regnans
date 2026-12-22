@@ -16,8 +16,9 @@
 ##'   \item \code{n_evals} --- number of fitness evaluations.
 ##'   \item \code{n_init} --- size of the initial design for \code{"bayesopt"}.
 ##'   \item \code{batch_size} --- how many mutants are integrated in one patch
-##'     by \code{community$fitness_function()}. See below; the default of 1 is
-##'     a memory ceiling, not a performance setting.
+##'     by \code{community$fitness_function()}: a whole number of at least 1,
+##'     or \code{Inf} for all of them. See below; the default of 1 is a memory
+##'     ceiling, not a performance setting.
 ##' }
 ##'
 ##' @section Why \code{batch_size} defaults to 1:
@@ -62,7 +63,13 @@ fitness_landscape_control <- function(control = NULL) {
   if (length(extra) > 0L) {
     stop("Unknown fitness control parameters ", paste(extra, collapse = ", "))
   }
-  modifyList(defaults, control)
+  ret <- modifyList(defaults, control)
+  b <- ret$batch_size
+  if (!is.numeric(b) || length(b) != 1L || is.na(b) || b < 1 ||
+      (is.finite(b) && b != round(b))) {
+    stop("batch_size must be a single whole number of at least 1, or Inf")
+  }
+  ret
 }
 
 ## Fitness-landscape options for a community, tolerating communities built
