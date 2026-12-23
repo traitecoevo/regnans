@@ -168,7 +168,7 @@ test_that("several traits: every neighbour of the grid, and a resident on a boun
 
 test_that("a set that is not at an equilibrium is not one to stand on", {
   # two iterations of the one-generation map from a birth rate of 1 leave the
-  # resident far from its equilibrium of 453
+  # resident far from its equilibrium of 441
   unsettled <- community_start(bounds(x = c(-2, 2)), trait_scale = "linear",
                                harness = harness_dd99(sigma_C = 1.5),
                                demography_control = demographic_step_control(list(
