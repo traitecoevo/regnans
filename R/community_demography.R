@@ -288,15 +288,25 @@ community_demography <- function(community){
 ## The model's own equilibrium, where it can supply one. Recorded as a
 ## one-evaluation solve so cost accounting stays comparable.
 demography_model_equilibrium <- function(community) {
-  n <- as.numeric(community_model_equilibrium(community))
+  res <- community_model_equilibrium(community)
+  n <- as.numeric(res)
   if (length(n) != nrow(community$traits) || any(!is.finite(n))) {
     stop("The harness's equilibrium must return one finite density per resident")
   }
   before <- community$birth_rate
   community$birth_rate <- n
   community$fitness_points <- NULL
-  attr(community, "converged") <- TRUE
-  attr(community, "progress") <- list(list(`in` = before, out = n))
+  ## A model that solves its own equilibrium numerically (a landscape of
+  ## sites) says whether it converged, how it got there, and what its fitness
+  ## function needs of the solve, as attributes of the answer; one that
+  ## returns a closed form gives none.
+  support <- attr(res, "model_support")
+  if (is.list(support)) {
+    community$model_support[names(support)] <- support
+  }
+  attr(community, "converged") <- !isFALSE(attr(res, "converged"))
+  progress <- attr(res, "progress")
+  attr(community, "progress") <- if (is.null(progress)) list(list(`in` = before, out = n)) else progress
   community
 }
 

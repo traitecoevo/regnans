@@ -185,6 +185,7 @@ community_reset <- function(community) {
   community$resident_fitness <- NULL
   community$fitness_points <- NULL
   community$fitness_function <- NULL
+  community$site_fitness_function <- NULL
   community$fitness_derivatives <- NULL
   community$selection_gradient <- NULL
   ## the record of the last solve describes the residents (and model) that
