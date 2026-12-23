@@ -145,7 +145,8 @@ when \code{frozen_rounds} are used up, and only the second counts as
 converged. That is convergence on one discretisation: \code{attr(.,
 "rounds")} has a row per round (the root, how far it moved, the largest
 residual at the round's start on that point's own discretisation and at
-its root on the frozen one, and the equilibrium solves), and the spread
+its root on the frozen one, each as \code{tol} is compared with it, on the
+trait scale, and the equilibrium solves), and the spread
 of the roots across rounds is the error the discretisation leaves. The
 community returned is the last round's, no longer frozen.
 }

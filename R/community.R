@@ -189,8 +189,9 @@ community_reset <- function(community) {
   community$selection_gradient <- NULL
   ## the record of the last solve describes the residents (and model) that
   ## were there, not these
-  for (a in c("converged", "progress", "solver", "evaluations", "singularity",
-              "excluded", "schedule_rebuilds", "sol")) {
+  for (a in c("converged", "progress", "solver", "evaluations", "environments", "singularity",
+              "excluded", "schedule_rebuilds", "sol", "common_schedule", "rounds",
+              "ended_by", "moves", "walk")) {
     attr(community, a) <- NULL
   }
   ## the equilibrium solver's warm-start state describes the residents that

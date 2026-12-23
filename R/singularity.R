@@ -359,7 +359,8 @@ singularity_bracket <- function(residual, z_lo, z_hi, tol, maxit) {
 ##' converged. That is convergence on one discretisation: \code{attr(.,
 ##' "rounds")} has a row per round (the root, how far it moved, the largest
 ##' residual at the round's start on that point's own discretisation and at
-##' its root on the frozen one, and the equilibrium solves), and the spread
+##' its root on the frozen one, each as \code{tol} is compared with it, on the
+##' trait scale, and the equilibrium solves), and the spread
 ##' of the roots across rounds is the error the discretisation leaves. The
 ##' community returned is the last round's, no longer frozen.
 ##' @return The \code{community} at the singular strategy or coalition, solved
@@ -388,12 +389,12 @@ community_solve_singularity <- function(community, x0 = NULL, bounds = NULL,
                                         jacobian = NULL, frozen_rounds = 0L,
                                         frozen_tol = 1e-3, frozen_scale = NULL) {
   solver <- match.arg(solver)
-  if (!is.numeric(frozen_rounds) || length(frozen_rounds) != 1L || is.na(frozen_rounds) ||
+  if (!is.numeric(frozen_rounds) || length(frozen_rounds) != 1L || !is.finite(frozen_rounds) ||
       frozen_rounds < 0 || frozen_rounds != round(frozen_rounds)) {
-    stop("frozen_rounds must be a whole number, 0 or more")
+    stop("frozen_rounds must be a finite whole number, 0 or more")
   }
-  if (!is.numeric(frozen_tol) || length(frozen_tol) != 1L || is.na(frozen_tol) || frozen_tol <= 0) {
-    stop("frozen_tol must be a positive number")
+  if (!is.numeric(frozen_tol) || length(frozen_tol) != 1L || !is.finite(frozen_tol) || frozen_tol <= 0) {
+    stop("frozen_tol must be a positive, finite number")
   }
   trait_names <- community$trait_names
   k <- length(trait_names)
@@ -610,10 +611,14 @@ singularity_solve_frozen <- function(community, x, m, bounds, solver, tol, maxit
     evaluations <- evaluations + 1L
     discretisation <- community_discretisation(centre)
     if (is.null(discretisation)) {
+      ## from where the rounds so far have reached, with their costs counted;
+      ## the Jacobian handed in describes the first round's start only
       out <- community_solve_singularity(community, x0 = matrix(x, m, k), bounds = bounds, solver = solver,
-                                         tol = tol, maxit = maxit, birth_rate = birth_rate,
-                                         edge_ok = edge_ok, jacobian = jacobian)
+                                         tol = tol, maxit = maxit,
+                                         birth_rate = if (is.null(seed)) birth_rate else seed,
+                                         edge_ok = edge_ok, jacobian = if (round == 1L) jacobian)
       attr(out, "evaluations") <- attr(out, "evaluations") + evaluations
+      attr(out, "environments") <- attr(out, "environments") + environments
       return(out)
     }
     br <- as.numeric(centre$birth_rate)
@@ -625,16 +630,11 @@ singularity_solve_frozen <- function(community, x, m, bounds, solver, tol, maxit
     evaluations <- evaluations + attr(out, "evaluations")
     environments <- environments + attr(out, "environments")
     x_new <- as.numeric(out$traits)
-    move <- if (log_scale) {
-      max(abs(log(x_new) - log(x)))
-    } else {
-      against <- if (is.null(scale)) pmax(abs(x), abs(x_new)) else rep(scale, each = m)
-      max(ifelse(x_new == x, 0, abs(x_new - x) / against))
-    }
+    move <- singularity_round_move(x, x_new, m, log_scale, scale)
     found <- isTRUE(attr(out, "converged"))
     row <- data.frame(round = round, move = move,
-                      residual_refined = max(abs(as.numeric(centre$selection_gradient))),
-                      residual_frozen = max(abs(as.numeric(out$selection_gradient))),
+                      residual_refined = singularity_residual(centre, log_scale),
+                      residual_frozen = singularity_residual(out, log_scale),
                       evaluations = attr(out, "evaluations") + 1L, converged = found)
     row[resident_labels(trait_names, m)] <- as.list(x_new)
     record[[round]] <- row
@@ -660,6 +660,27 @@ singularity_solve_frozen <- function(community, x, m, bounds, solver, tol, maxit
                     length(record), record[[length(record)]]$move, round_tol))
   }
   out
+}
+
+## How far a round's root `x_new` lies from the point `x` its discretisation
+## was read at, both the stacked traits of m residents (trait by trait, so a
+## per-trait `scale` is repeated m times each): the largest change in log
+## trait on a log scale, otherwise the largest change relative to the trait's
+## own magnitude, or to `scale`.
+singularity_round_move <- function(x, x_new, m, log_scale, scale = NULL) {
+  if (log_scale) {
+    return(max(abs(log(x_new) - log(x))))
+  }
+  against <- if (is.null(scale)) pmax(abs(x), abs(x_new)) else rep(scale, each = m)
+  max(ifelse(x_new == x, 0, abs(x_new - x) / against))
+}
+
+## The largest residual of a solved community as the solver measures it: the
+## selection gradient on the trait scale, dS/dx * x for a log scale.
+singularity_residual <- function(community, log_scale) {
+  g <- as.numeric(community$selection_gradient)
+  if (log_scale) g <- g * as.numeric(community$traits)
+  max(abs(g))
 }
 
 ## Pairs of residents (rows i < j) that have merged: closer, in every trait,

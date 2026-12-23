@@ -32,7 +32,8 @@ error.
     absolute or relative (1e-5).}
   \item{\code{equilibrium_max_cpu}}{CPU seconds (user and system, this
     process) one call to \code{community_demography()} may spend, counted
-    across the solver and the canonicalising pass and checked before each
+    across the solver, the canonicalising pass and the common-schedule pass
+    (\code{equilibrium_common_schedule}), and checked before each
     run of the model, so one run is never interrupted. Past it the solve
     stops with a condition of class \code{regnans_budget_exceeded} (an
     error), carrying the budget, the CPU used, the number of runs and the

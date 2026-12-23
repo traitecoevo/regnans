@@ -103,10 +103,76 @@ test_that("with nothing to freeze the rounds are ignored", {
   expect_identical(sol$frozen, list(d = 1))
 })
 
+test_that("on a log trait scale the rounds report the residual the solver compares with tol", {
+  # an optimum at 0.04: the gradient by log trait is 25 times smaller than by trait
+  h <- harness_dd99_adaptive(sigma_C = 1.5, x0 = 0.04, sigma_K = 0.1)
+  start <- community_start(bounds(x = c(0.01, 2)), trait_scale = "log", harness = h)
+  sol <- community_solve_singularity(start, x0 = 0.1, frozen_rounds = 3, frozen_tol = 0.2)
+  rounds <- attr(sol, "rounds")
+  expect_true(all(rounds$converged))
+  expect_true(all(rounds$residual_frozen <= 1e-6))
+  last <- nrow(rounds)
+  expect_equal(rounds$residual_frozen[last], abs(sol$traits[1, 1] * as.numeric(sol$selection_gradient)),
+               tolerance = 1e-12, ignore_attr = TRUE)
+  # the move is a change in log trait
+  expect_equal(rounds$move[1], abs(log(rounds$x[1] / 0.1)), tolerance = 1e-10)
+})
+
+test_that("the move between rounds is measured trait by trait across the stacked residents", {
+  # two residents, two traits, stacked trait by trait: (r1 t1, r2 t1, r1 t2, r2 t2)
+  x <- c(1, 2, 10, 20)
+  x_new <- c(1, 2.2, 10, 23)
+  expect_equal(singularity_round_move(x, x_new, 2L, FALSE), 3 / 23)
+  # a scale per trait is repeated for each resident: 0.2 / 1 against 3 / 10
+  expect_equal(singularity_round_move(x, x_new, 2L, FALSE, scale = c(1, 10)), 0.3)
+  expect_equal(singularity_round_move(x, x_new, 2L, FALSE, scale = c(1, 100)), 0.2)
+  expect_equal(singularity_round_move(x, x_new, 2L, TRUE), log(23 / 20))
+  expect_equal(singularity_round_move(x, x, 2L, FALSE), 0)
+  expect_equal(singularity_round_move(c(0, 1), c(0, 1), 1L, FALSE), 0)
+})
+
+test_that("a round whose root-find fails ends the rounds, unconverged", {
+  h <- harness_dd99_adaptive(sigma_C = 1.5)
+  # the singular strategy at 0 is outside these bounds, so the first round's
+  # search ends pinned on the edge
+  start <- community_start(bounds(x = c(0.2, 2)), trait_scale = "linear", harness = h)
+  expect_warning(sol <- community_solve_singularity(start, x0 = 0.5, frozen_rounds = 4,
+                                                    frozen_tol = 1e-2, frozen_scale = 1),
+                 "Bounds do not include a singularity")
+  expect_false(attr(sol, "converged"))
+  rounds <- attr(sol, "rounds")
+  expect_equal(nrow(rounds), 1L)
+  expect_false(rounds$converged)
+  expect_null(sol$frozen)
+})
+
+test_that("where a solve records no discretisation the ordinary solve is made, its costs counted", {
+  silent <- harness_dd99_adaptive(sigma_C = 1.5)
+  silent$fns$discretisation <- function(community) NULL
+  plain <- suppressWarnings(community_solve_singularity(adaptive_start(harness_dd99_adaptive(sigma_C = 1.5)),
+                                                        x0 = 0.5))
+  expect_warning(sol <- community_solve_singularity(adaptive_start(silent), x0 = 0.5, frozen_rounds = 3),
+                 "did not converge")
+  expect_null(attr(sol, "rounds"))
+  expect_identical(sol$traits, plain$traits)
+  # the solve at the start that looked for a discretisation is counted
+  expect_equal(attr(sol, "evaluations"), attr(plain, "evaluations") + 1L)
+})
+
+test_that("a later solve does not carry the rounds of an earlier one", {
+  h <- harness_dd99_adaptive(sigma_C = 1.5)
+  sol <- community_solve_singularity(adaptive_start(h), x0 = 0.5, frozen_rounds = 4,
+                                     frozen_tol = 1e-2, frozen_scale = 1)
+  again <- suppressWarnings(community_solve_singularity(sol, maxit = 2))
+  expect_null(attr(again, "rounds"))
+})
+
 test_that("the arguments are validated", {
   start <- adaptive_start(harness_dd99_adaptive(sigma_C = 1.5))
   expect_error(community_solve_singularity(start, x0 = 0.5, frozen_rounds = -1), "frozen_rounds")
   expect_error(community_solve_singularity(start, x0 = 0.5, frozen_rounds = 1.5), "frozen_rounds")
+  expect_error(community_solve_singularity(start, x0 = 0.5, frozen_rounds = Inf), "frozen_rounds")
+  expect_error(community_solve_singularity(start, x0 = 0.5, frozen_rounds = 2, frozen_tol = Inf), "frozen_tol")
   expect_error(community_solve_singularity(start, x0 = 0.5, frozen_rounds = 2, frozen_tol = 0), "frozen_tol")
   expect_error(community_solve_singularity(start, x0 = 0.5, frozen_rounds = 2, frozen_scale = c(1, 1)),
                "frozen_scale")

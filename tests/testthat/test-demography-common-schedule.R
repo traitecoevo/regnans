@@ -55,6 +55,10 @@ test_that("with the control on, two residents are solved again on the common dis
   # the community is not left replaying it
   expect_null(on$frozen)
   expect_true(community_discretisation_adaptive(on))
+  # the mark describes this solve only: a solve that skips the pass drops it
+  on$demography_control$equilibrium_common_schedule <- FALSE
+  expect_null(attr(community_demography(on), "common_schedule"))
+  expect_null(attr(community_reset(on), "common_schedule"))
 })
 
 test_that("nothing is done for one resident, a frozen community, or a harness with nothing to make common", {
@@ -83,6 +87,14 @@ test_that("nothing is done for one resident, a frozen community, or a harness wi
   sol <- community_demography(common_community(h, c(3, 8), common = TRUE))
   expect_true(attr(sol, "converged"))
   expect_null(attr(sol, "common_schedule"))
+
+  # a community in which a species was found excluded is left as it is
+  h <- harness_map_common()
+  solved <- community_demography(common_community(h, c(3, 8), common = FALSE))
+  attr(solved, "excluded") <- 2L
+  untouched <- demography_common_schedule(solved, function(community) stop("not solved again"))
+  expect_equal(h$counts$common, 0L)
+  expect_null(attr(untouched, "common_schedule"))
 
   # a discretisation that is already common is not solved on again
   h <- harness_map_common()

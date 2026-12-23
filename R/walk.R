@@ -18,19 +18,30 @@
 ##' Each resident in turn has its neighbours scored as rare invaders of the
 ##' stand of all the residents: every combination of one step down, none, or
 ##' one step up in each trait, \eqn{3^k - 1} of them for \eqn{k} traits, less
-##' any outside the community's bounds. A neighbour \emph{invades} if its
+##' any outside the community's bounds (a neighbour on a bound is inside
+##' them). A neighbour \emph{invades} if its
 ##' fitness exceeds \code{max(threshold * floor, fitness_min)}, where
 ##' \code{floor} is the largest magnitude of the residents' own fitness in
 ##' that stand: at a demographic equilibrium that is zero, so what it measures
 ##' is the stand's numerical zero. The best invader is tried first, then the
 ##' next, up to \code{tries} of them. One takes the resident's place if, at the
-##' demographic equilibrium of the new set, every resident persists (a
-##' positive, finite birth rate, none recorded as excluded, no two merged) and
+##' demographic equilibrium of the new set, every resident persists and
 ##' the strategy it replaced cannot invade. An invader that the replaced
 ##' strategy can invade back beside is not taken, and is counted as
 ##' \emph{coexisting}; one whose arrival loses a resident, or whose
-##' equilibrium cannot be solved, is not taken and is counted as \emph{not
-##' viable}.
+##' equilibrium cannot be solved or is not reached, is not taken and is
+##' counted as \emph{not viable}.
+##'
+##' The residents of a set \emph{persist} if none is recorded as excluded, no
+##' two have merged, each has a finite birth rate above
+##' \code{equilibrium_extinct_birth_rate} (see
+##' \code{\link{demographic_step_control}}), and the set is at an equilibrium:
+##' its solve converged, or the residents' own fitness there is within 100
+##' \code{equilibrium_eps} of zero. The second lets through a solve that ran
+##' out of iterations while a rare resident was still settling; a set further
+##' from equilibrium than that, such as one in which a resident is slowly
+##' being excluded, is not one the walk can stand on. The starting residents
+##' must persist by the same test.
 ##'
 ##' A sweep visits every resident once. The step doubles, up to
 ##' \code{step_max}, after three sweeps in a row in which a resident was
@@ -39,18 +50,24 @@
 ##' \code{step_min}, and \code{attr(., "ended_by")} says how:
 ##' \describe{
 ##'   \item{\code{"nothing invades"}}{no neighbour of any resident invades at
-##'     the smallest step. The only ending that counts as converged.}
-##'   \item{\code{"invaders coexist"}}{neighbours invade, and each one tried
-##'     can be invaded back by the resident it would replace: for one
-##'     resident, the mark of a branching point.}
-##'   \item{\code{"invaders not viable"}}{neighbours invade, but with any of
-##'     those tried in place a resident is lost or the equilibrium cannot be
-##'     solved.}
-##'   \item{\code{"going round"}}{the walk returned to an earlier set of
-##'     residents at the smallest step.}
+##'     the smallest step. The only ending that counts as converged, and only
+##'     where the last equilibrium solve converged: otherwise the stand's
+##'     numerical zero is too coarse to say so, and a warning gives it.}
+##'   \item{\code{"invaders coexist"}}{neighbours invade and none of those
+##'     tried replaces its resident, at least one because the resident can
+##'     invade back beside it: for one resident, the mark of a branching
+##'     point.}
+##'   \item{\code{"invaders not viable"}}{neighbours invade, and with every
+##'     one of those tried in place a resident is lost or the equilibrium
+##'     cannot be solved or is not reached.}
+##'   \item{\code{"going round"}}{a sweep at the smallest step ended at a set
+##'     of residents an earlier sweep had ended at.}
 ##'   \item{\code{"move budget"}, \code{"cpu budget"}}{a limit of the call
 ##'     (\code{max_moves}, \code{max_cpu}), and no statement about the model.}
 ##' }
+##' Only the first \code{tries} invaders of a resident are tried, so a
+##' resident is left where it is if they all fail, even when a later one
+##' would have replaced it.
 ##'
 ##' A walk's end is a statement at \code{step_min}, in \eqn{3^k - 1}
 ##' directions, about one start. It is local: a distant strategy may still
@@ -83,10 +100,13 @@
 ##' \code{max(threshold * floor, fitness_min)}.
 ##' @param tries How many of a resident's invading neighbours to try in its
 ##' place, best first, before leaving it where it is.
-##' @param max_moves The most replacements to make.
+##' @param max_moves The most replacements to make, a whole number.
 ##' @param max_cpu A budget in CPU seconds for the walk, checked between
 ##' equilibrium solves and passed to each as its own budget
-##' (\code{demographic_step_control(equilibrium_max_cpu = )}).
+##' (\code{demographic_step_control(equilibrium_max_cpu = )}), so the walk
+##' overruns it by no more than one run of the model. The first solve, of the
+##' starting residents, is not caught: if it alone exceeds the budget the
+##' walk stops with that solve's condition, having nowhere to stand.
 ##' @param birth_rate Birth rates to start the first equilibrium solve from,
 ##' one per resident; thereafter each solve starts from the last.
 ##' @param common_schedule With two or more residents, solve every
@@ -98,8 +118,8 @@
 ##' \code{converged} (true for \code{"nothing invades"}); \code{moves};
 ##' \code{evaluations} (the equilibrium solves it cost); and \code{walk}, a
 ##' data frame with one row for each resident examined: the move count, CPU
-##' seconds, step, which resident, the floor, how many neighbours there were
-##' and how many invade, the best and worst neighbour's fitness, the fitness
+##' seconds, step, which resident, the floor, whether the stand's equilibrium
+##' solve converged, how many neighbours there were and how many invade, the best and worst neighbour's fitness, the fitness
 ##' of the one taken and what the replaced strategy then scores against it,
 ##' how many of those tried coexist or are not viable, the decision, and
 ##' every resident's traits and birth rate at the time.
@@ -151,11 +171,15 @@ community_walk <- function(community, x0 = NULL, scale = NULL, step = 0.02,
     stop("step, step_min and step_max must be positive, with step_min <= step <= step_max")
   }
   if (!positive(threshold) || !is.numeric(fitness_min) || length(fitness_min) != 1L ||
-      is.na(fitness_min) || fitness_min < 0) {
+      !is.finite(fitness_min) || fitness_min < 0) {
     stop("threshold must be positive and fitness_min zero or more")
   }
-  if (!positive(tries) || !positive(max_moves)) {
-    stop("tries and max_moves must be positive")
+  whole <- function(v) positive(v) && v == round(v)
+  if (!whole(tries) || !whole(max_moves)) {
+    stop("tries and max_moves must be positive whole numbers")
+  }
+  if (!is.numeric(max_cpu) || length(max_cpu) != 1L || is.na(max_cpu) || max_cpu <= 0) {
+    stop("max_cpu must be a positive number of CPU seconds, or Inf")
   }
   scale_of <- if (is.null(scale)) {
     function(x) rep(1, k)
@@ -187,19 +211,35 @@ community_walk <- function(community, x0 = NULL, scale = NULL, step = 0.02,
   resident <- function(X, birth_rate, state) {
     comm <- base
     if (is.finite(max_cpu)) {
-      comm$demography_control$equilibrium_max_cpu <- min(own_budget, max(max_cpu - cpu(), 1))
+      ## a solve allowed to start gets at least a millisecond, which is one
+      ## run of the model: its budget is checked before each run
+      comm$demography_control$equilibrium_max_cpu <- min(own_budget, max(max_cpu - cpu(), 1e-3))
     }
     comm <- community_add(comm, trait_matrix(X, trait_names), birth_rate = birth_rate)
     comm$demography_state <- state
     evaluations <<- evaluations + 1L
     community_demography(comm)
   }
-  persists <- function(comm) {
-    br <- as.numeric(comm$birth_rate)
-    length(attr(comm, "excluded")) == 0L && length(br) == m && all(is.finite(br) & br > 0)
-  }
   fitness <- function(comm, M) {
     as.numeric(comm$fitness_function(trait_matrix(M, trait_names)))
+  }
+  extinct <- base$demography_control$equilibrium_extinct_birth_rate
+  if (is.null(extinct)) extinct <- 0
+  eps <- base$demography_control$equilibrium_eps
+  if (is.null(eps)) eps <- 1e-5
+  settled <- function(comm) isTRUE(attr(comm, "converged"))
+  ## Every resident present, and the set at an equilibrium: its solve
+  ## converged, or the residents' own fitness `own` there is within 100
+  ## equilibrium_eps of zero (a solve out of iterations with a rare resident
+  ## still settling). A set further from equilibrium than that -- a resident
+  ## slowly excluded, a root-finder stopped on a declining species' absolute
+  ## residual -- is not one to stand on.
+  alive <- function(comm) {
+    br <- as.numeric(comm$birth_rate)
+    length(attr(comm, "excluded")) == 0L && length(br) == m && all(is.finite(br) & br > extinct)
+  }
+  persists <- function(comm, own) {
+    alive(comm) && all(is.finite(own)) && (settled(comm) || max(abs(own)) <= 100 * eps)
   }
   dirs <- as.matrix(expand.grid(rep(list(c(-1, 0, 1)), k)))
   dirs <- dirs[rowSums(abs(dirs)) > 0, , drop = FALSE]
@@ -213,9 +253,12 @@ community_walk <- function(community, x0 = NULL, scale = NULL, step = 0.02,
     stop("x0 has residents at the same traits; a walk needs distinct residents")
   }
   cm <- resident(X, singularity_seed_birth_rate(community, m, birth_rate), NULL)
-  if (!persists(cm)) {
-    stop("The starting residents do not all persist (birth rates ",
-         paste(signif(as.numeric(cm$birth_rate), 4), collapse = ", "), ")")
+  own <- fitness(cm, X)
+  if (!persists(cm, own)) {
+    stop("The starting residents do not all persist at an equilibrium (birth rates ",
+         paste(signif(as.numeric(cm$birth_rate), 4), collapse = ", "), "; own fitness ",
+         paste(signif(own, 3), collapse = ", "), "; equilibrium solve ",
+         if (settled(cm)) "converged" else "did not converge", ")")
   }
 
   h <- step
@@ -225,16 +268,19 @@ community_walk <- function(community, x0 = NULL, scale = NULL, step = 0.02,
   move <- 0L
   run <- 0L
   ended <- NULL
+  ## bounds are closed: a neighbour on one is inside them, to rounding
+  slack <- 1e-12 * (z_hi - z_lo)
   repeat {
     moved <- FALSE
-    back_again <- FALSE
     decisions <- character(0)
+    Z_sweep <- Z
     for (i in seq_len(m)) {
       if (move >= max_moves) { ended <- "move budget"; break }
-      if (cpu() > max_cpu) { ended <- "cpu budget"; break }
+      if (cpu() >= max_cpu) { ended <- "cpu budget"; break }
       sc <- scale_of(X[i, ])
       cand <- t(Z[i, ] + t(dirs) * (h * sc))
-      cand <- cand[apply(cand, 1, function(z) all(z > z_lo & z < z_hi)), , drop = FALSE]
+      cand <- cand[apply(cand, 1, function(z) all(z >= z_lo - slack & z <= z_hi + slack)), , drop = FALSE]
+      cand <- t(pmin(pmax(t(cand), z_lo), z_hi))
       cand_x <- matrix(tf$inv(as.numeric(cand)), nrow(cand), k)
       own <- max(abs(fitness(cm, X)))
       w <- if (nrow(cand) > 0L) fitness(cm, cand_x) else numeric(0)
@@ -246,7 +292,7 @@ community_walk <- function(community, x0 = NULL, scale = NULL, step = 0.02,
       unviable <- 0L
       back <- NA_real_
       for (j in utils::head(order_w, tries)) {
-        if (cpu() > max_cpu) { ended <- "cpu budget"; break }
+        if (cpu() >= max_cpu) { ended <- "cpu budget"; break }
         X2 <- X
         X2[i, ] <- cand_x[j, ]
         if (nrow(residents_merged(as.numeric(X2), m, k, ctrl)) > 0L) {
@@ -260,12 +306,13 @@ community_walk <- function(community, x0 = NULL, scale = NULL, step = 0.02,
                             NULL
                           })
         if (inherits(trial, "regnans_budget_exceeded")) { ended <- "cpu budget"; break }
-        if (is.null(trial) || !persists(trial)) {
+        own_trial <- if (is.null(trial) || !alive(trial)) NA_real_ else fitness(trial, X2)
+        if (is.null(trial) || !persists(trial, own_trial)) {
           unviable <- unviable + 1L
           next
         }
         returns <- fitness(trial, X[i, , drop = FALSE])
-        if (is.finite(returns) && returns > max(threshold * max(abs(fitness(trial, X2))), fitness_min)) {
+        if (is.finite(returns) && returns > max(threshold * max(abs(own_trial)), fitness_min)) {
           coexist <- coexist + 1L
           next
         }
@@ -273,12 +320,16 @@ community_walk <- function(community, x0 = NULL, scale = NULL, step = 0.02,
         back <- returns
         break
       }
-      decision <- if (!is.null(taken)) "replaced" else if (length(order_w) == 0L) "nothing invades" else
-        if (unviable == 0L) "invaders coexist" else "invaders not viable"
+      ## a budget that stopped the trials leaves the resident undecided
+      decision <- if (!is.null(ended)) ended else if (!is.null(taken)) "replaced" else
+        if (length(order_w) == 0L) "nothing invades" else
+          if (coexist > 0L) "invaders coexist" else "invaders not viable"
+      w_finite <- w[is.finite(w)]
       row <- data.frame(move = move, cpu = cpu(), step = h, resident = i, floor = own,
+                        equilibrium_converged = settled(cm),
                         n_neighbours = nrow(cand), n_invade = length(order_w),
-                        w_best = if (length(w) > 0L) max(w) else NA_real_,
-                        w_worst = if (length(w) > 0L) min(w) else NA_real_,
+                        w_best = if (length(w_finite) > 0L) max(w_finite) else NA_real_,
+                        w_worst = if (length(w_finite) > 0L) min(w_finite) else NA_real_,
                         w_taken = if (is.null(taken)) NA_real_ else w[[taken]], back = back,
                         coexist = coexist, not_viable = unviable, decision = decision,
                         stringsAsFactors = FALSE)
@@ -289,22 +340,23 @@ community_walk <- function(community, x0 = NULL, scale = NULL, step = 0.02,
       if (!is.null(ended)) break
       decisions <- c(decisions, decision)
       if (!is.null(taken)) {
-        visited[[length(visited) + 1L]] <- Z
         Z[i, ] <- cand[taken, ]
         X[i, ] <- cand_x[taken, ]
         cm <- trial
         move <- move + 1L
         moved <- TRUE
-        ## back at a set of residents seen before the one just left
-        scales <- matrix(vapply(seq_len(m), function(r) scale_of(X[r, ]), numeric(k)),
-                         m, k, byrow = TRUE)
-        earlier <- utils::head(visited, -1L)
-        if (any(vapply(earlier, function(V) all(abs(V - Z) < 0.5 * h * scales), logical(1)))) {
-          back_again <- TRUE
-        }
       }
     }
     if (!is.null(ended)) break
+    ## back, at the end of a sweep that moved, at a set of residents an earlier
+    ## sweep ended at (not the one this sweep started from)
+    back_again <- FALSE
+    if (moved) {
+      scales <- matrix(vapply(seq_len(m), function(r) scale_of(X[r, ]), numeric(k)),
+                       m, k, byrow = TRUE)
+      back_again <- any(vapply(visited, function(V) all(abs(V - Z) < 0.5 * h * scales), logical(1)))
+      visited[[length(visited) + 1L]] <- Z_sweep
+    }
     if (!moved || back_again) {
       run <- 0L
       if (h / 2 < step_min) {
@@ -312,10 +364,10 @@ community_walk <- function(community, x0 = NULL, scale = NULL, step = 0.02,
           "going round"
         } else if (all(decisions == "nothing invades")) {
           "nothing invades"
-        } else if (any(decisions == "invaders not viable")) {
-          "invaders not viable"
-        } else {
+        } else if (any(decisions == "invaders coexist")) {
           "invaders coexist"
+        } else {
+          "invaders not viable"
         }
         break
       }
@@ -333,10 +385,18 @@ community_walk <- function(community, x0 = NULL, scale = NULL, step = 0.02,
                     length(failures), if (length(failures) == 1L) "um" else "a",
                     if (length(failures) == 1L) "was" else "were", failures[[1L]]))
   }
+  ## "nothing invades" is a statement to the stand's numerical zero, which an
+  ## equilibrium solve that did not converge leaves coarse
+  at_equilibrium <- settled(cm)
+  if (identical(ended, "nothing invades") && !at_equilibrium) {
+    warning(sprintf(paste0("community_walk: nothing invades at the smallest step, but the last equilibrium ",
+                           "solve did not converge (residents' own fitness up to %.3g), so this is not ",
+                           "counted as converged"), max(abs(fitness(cm, X)))))
+  }
   attr(cm, "ended_by") <- ended
-  attr(cm, "converged") <- identical(ended, "nothing invades")
+  attr(cm, "converged") <- identical(ended, "nothing invades") && at_equilibrium
   attr(cm, "moves") <- move
   attr(cm, "evaluations") <- evaluations
-  attr(cm, "walk") <- do.call(rbind, rows)
+  attr(cm, "walk") <- if (length(rows) > 0L) do.call(rbind, rows) else data.frame()
   cm
 }

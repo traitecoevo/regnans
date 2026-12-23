@@ -43,11 +43,14 @@ largest, as multiples of \code{scale}.}
 \item{tries}{How many of a resident's invading neighbours to try in its
 place, best first, before leaving it where it is.}
 
-\item{max_moves}{The most replacements to make.}
+\item{max_moves}{The most replacements to make, a whole number.}
 
 \item{max_cpu}{A budget in CPU seconds for the walk, checked between
 equilibrium solves and passed to each as its own budget
-(\code{demographic_step_control(equilibrium_max_cpu = )}).}
+(\code{demographic_step_control(equilibrium_max_cpu = )}), so the walk
+overruns it by no more than one run of the model. The first solve, of the
+starting residents, is not caught: if it alone exceeds the budget the
+walk stops with that solve's condition, having nowhere to stand.}
 
 \item{birth_rate}{Birth rates to start the first equilibrium solve from,
 one per resident; thereafter each solve starts from the last.}
@@ -64,8 +67,8 @@ equilibrium. Attributes record the walk: \code{ended_by};
 \code{converged} (true for \code{"nothing invades"}); \code{moves};
 \code{evaluations} (the equilibrium solves it cost); and \code{walk}, a
 data frame with one row for each resident examined: the move count, CPU
-seconds, step, which resident, the floor, how many neighbours there were
-and how many invade, the best and worst neighbour's fitness, the fitness
+seconds, step, which resident, the floor, whether the stand's equilibrium
+solve converged, how many neighbours there were and how many invade, the best and worst neighbour's fitness, the fitness
 of the one taken and what the replaced strategy then scores against it,
 how many of those tried coexist or are not viable, the decision, and
 every resident's traits and birth rate at the time.
@@ -77,19 +80,30 @@ Walk a community's residents by pairwise invasion.
 Each resident in turn has its neighbours scored as rare invaders of the
 stand of all the residents: every combination of one step down, none, or
 one step up in each trait, \eqn{3^k - 1} of them for \eqn{k} traits, less
-any outside the community's bounds. A neighbour \emph{invades} if its
+any outside the community's bounds (a neighbour on a bound is inside
+them). A neighbour \emph{invades} if its
 fitness exceeds \code{max(threshold * floor, fitness_min)}, where
 \code{floor} is the largest magnitude of the residents' own fitness in
 that stand: at a demographic equilibrium that is zero, so what it measures
 is the stand's numerical zero. The best invader is tried first, then the
 next, up to \code{tries} of them. One takes the resident's place if, at the
-demographic equilibrium of the new set, every resident persists (a
-positive, finite birth rate, none recorded as excluded, no two merged) and
+demographic equilibrium of the new set, every resident persists and
 the strategy it replaced cannot invade. An invader that the replaced
 strategy can invade back beside is not taken, and is counted as
 \emph{coexisting}; one whose arrival loses a resident, or whose
-equilibrium cannot be solved, is not taken and is counted as \emph{not
-viable}.
+equilibrium cannot be solved or is not reached, is not taken and is
+counted as \emph{not viable}.
+
+The residents of a set \emph{persist} if none is recorded as excluded, no
+two have merged, each has a finite birth rate above
+\code{equilibrium_extinct_birth_rate} (see
+\code{\link{demographic_step_control}}), and the set is at an equilibrium:
+its solve converged, or the residents' own fitness there is within 100
+\code{equilibrium_eps} of zero. The second lets through a solve that ran
+out of iterations while a rare resident was still settling; a set further
+from equilibrium than that, such as one in which a resident is slowly
+being excluded, is not one the walk can stand on. The starting residents
+must persist by the same test.
 
 A sweep visits every resident once. The step doubles, up to
 \code{step_max}, after three sweeps in a row in which a resident was
@@ -98,18 +112,24 @@ an earlier set of residents. The walk ends when the step would fall below
 \code{step_min}, and \code{attr(., "ended_by")} says how:
 \describe{
   \item{\code{"nothing invades"}}{no neighbour of any resident invades at
-    the smallest step. The only ending that counts as converged.}
-  \item{\code{"invaders coexist"}}{neighbours invade, and each one tried
-    can be invaded back by the resident it would replace: for one
-    resident, the mark of a branching point.}
-  \item{\code{"invaders not viable"}}{neighbours invade, but with any of
-    those tried in place a resident is lost or the equilibrium cannot be
-    solved.}
-  \item{\code{"going round"}}{the walk returned to an earlier set of
-    residents at the smallest step.}
+    the smallest step. The only ending that counts as converged, and only
+    where the last equilibrium solve converged: otherwise the stand's
+    numerical zero is too coarse to say so, and a warning gives it.}
+  \item{\code{"invaders coexist"}}{neighbours invade and none of those
+    tried replaces its resident, at least one because the resident can
+    invade back beside it: for one resident, the mark of a branching
+    point.}
+  \item{\code{"invaders not viable"}}{neighbours invade, and with every
+    one of those tried in place a resident is lost or the equilibrium
+    cannot be solved or is not reached.}
+  \item{\code{"going round"}}{a sweep at the smallest step ended at a set
+    of residents an earlier sweep had ended at.}
   \item{\code{"move budget"}, \code{"cpu budget"}}{a limit of the call
     (\code{max_moves}, \code{max_cpu}), and no statement about the model.}
 }
+Only the first \code{tries} invaders of a resident are tried, so a
+resident is left where it is if they all fail, even when a later one
+would have replaced it.
 
 A walk's end is a statement at \code{step_min}, in \eqn{3^k - 1}
 directions, about one start. It is local: a distant strategy may still

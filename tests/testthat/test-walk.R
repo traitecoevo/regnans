@@ -16,6 +16,7 @@ test_that("one resident walks to a CSS and stops when nothing invades", {
   expect_true(is.function(end$fitness_function))
   walk <- attr(end, "walk")
   expect_s3_class(walk, "data.frame")
+  expect_true(all(walk$equilibrium_converged))
   expect_true(all(c("move", "cpu", "step", "resident", "floor", "n_neighbours", "n_invade", "w_best",
                     "w_worst", "w_taken", "back", "coexist", "not_viable", "decision", "x",
                     "birth_rate") %in% names(walk)))
@@ -95,10 +96,120 @@ test_that("the budgets end a walk with their own ending and return the community
   expect_equal(attr(end, "moves"), 3L)
   expect_lt(end$traits[1, 1], 0.5)
   expect_equal(nrow(attr(end, "walk")), 3L)
-  end <- community_walk(start, x0 = 0.5, max_cpu = 0)
+})
+
+test_that("the CPU budget ends a walk between solves, and marks the resident it left undecided", {
+  # a harness whose invasion fitness costs 20 ms of CPU a call, so the clock
+  # has moved by the time it is read
+  slow <- harness_dd99(sigma_C = 1.5)
+  update <- slow$fns$update_fitness_function
+  slow$fns$update_fitness_function <- function(community) {
+    community <- update(community)
+    f <- community$fitness_function
+    community$fitness_function <- function(x) {
+      t0 <- proc.time()[["user.self"]] + proc.time()[["sys.self"]]
+      while (proc.time()[["user.self"]] + proc.time()[["sys.self"]] - t0 < 0.02) for (i in 1:1000) sqrt(i)
+      f(x)
+    }
+    community
+  }
+  # the start's own fitness costs 20 ms: with 10 ms the walk ends before it
+  # examines a resident, and its record is empty, not missing
+  end <- community_walk(walk_start(slow), x0 = 0.5, max_cpu = 0.01)
   expect_identical(attr(end, "ended_by"), "cpu budget")
+  expect_s3_class(attr(end, "walk"), "data.frame")
+  expect_equal(nrow(attr(end, "walk")), 0L)
+  expect_equal(unname(end$traits[1, 1]), 0.5)
+  # with 30 ms the resident is examined, and the budget is spent by the time
+  # its neighbours are scored: none is tried
+  end <- community_walk(walk_start(slow), x0 = 0.5, max_cpu = 0.03)
+  expect_identical(attr(end, "ended_by"), "cpu budget")
+  expect_false(attr(end, "converged"))
   expect_equal(attr(end, "moves"), 0L)
   expect_equal(unname(end$traits[1, 1]), 0.5)
+  walk <- attr(end, "walk")
+  expect_equal(nrow(walk), 1L)
+  expect_identical(walk$decision, "cpu budget")
+  expect_gt(walk$n_invade, 0L)
+  expect_equal(walk$coexist + walk$not_viable, 0L)
+  expect_error(community_walk(walk_start(slow), x0 = 0.5, max_cpu = NA), "max_cpu")
+  expect_error(community_walk(walk_start(slow), x0 = 0.5, max_cpu = 0), "max_cpu")
+})
+
+test_that("several traits: every neighbour of the grid, and a resident on a bound still moves along it", {
+  # a CSS at (0, 0) in two traits
+  nd <- function(bounds_x1 = c(-2, 2), x0 = c(0, 0), sigma_K = c(1, 1)) {
+    community_start(bounds(x1 = bounds_x1, x2 = c(-2, 2)), trait_scale = "linear",
+                    harness = harness_dd99_nd(x0 = x0, sigma_K = sigma_K, sigma_C = c(1.5, 1.5)))
+  }
+  end <- community_walk(nd(), x0 = c(0.3, -0.2))
+  expect_identical(attr(end, "ended_by"), "nothing invades")
+  expect_lt(max(abs(end$traits)), 0.0025)
+  walk <- attr(end, "walk")
+  expect_true(all(walk$n_neighbours == 8L))
+  expect_true(all(c("x1", "x2") %in% names(walk)))
+  # per-trait scales: the first replacement moves each trait by its own step
+  scaled <- community_walk(nd(), x0 = c(0.3, -0.2), scale = c(1, 5), max_moves = 1L)
+  expect_equal(abs(as.numeric(scaled$traits) - c(0.3, -0.2)), c(0.02, 0.1), tolerance = 1e-8)
+
+  # the optimum in x1 is outside the box, so selection holds the resident on
+  # the bound x1 = 0; it must still walk along the bound to x2 = 0
+  pinned <- community_walk(nd(bounds_x1 = c(0, 2), x0 = c(-1, 0), sigma_K = c(0.2, 1)), x0 = c(0, 1))
+  expect_identical(attr(pinned, "ended_by"), "nothing invades")
+  expect_equal(unname(pinned$traits[1, 1]), 0)
+  expect_lt(abs(pinned$traits[1, 2]), 0.0025)
+  # on a bound five of the eight neighbours are inside the box
+  expect_true(all(attr(pinned, "walk")$n_neighbours == 5L))
+  # and a walk can step onto a bound
+  onto <- community_walk(nd(bounds_x1 = c(0, 2), x0 = c(-1, 0), sigma_K = c(0.2, 1)), x0 = c(0.02, 0),
+                         max_moves = 1L)
+  expect_equal(unname(onto$traits[1, 1]), 0)
+})
+
+test_that("a set that is not at an equilibrium is not one to stand on", {
+  # two iterations of the one-generation map from a birth rate of 1 leave the
+  # resident far from its equilibrium of 453
+  unsettled <- community_start(bounds(x = c(-2, 2)), trait_scale = "linear",
+                               harness = harness_dd99(sigma_C = 1.5),
+                               demography_control = demographic_step_control(list(
+                                 equilibrium_solver_name = "equilibrium_iteration",
+                                 equilibrium_nsteps = 2)))
+  expect_error(community_walk(unsettled, x0 = 0.5, birth_rate = 1),
+               "do not all persist at an equilibrium")
+  # a resident below the birth rate the control calls extinct does not persist
+  sparse <- community_start(bounds(x = c(-2, 2)), trait_scale = "linear",
+                            harness = harness_dd99(sigma_C = 1.5),
+                            demography_control = demographic_step_control(list(
+                              equilibrium_extinct_birth_rate = 1000)))
+  expect_error(community_walk(sparse, x0 = 0.5), "do not all persist")
+})
+
+test_that("invaders whose equilibrium cannot be solved are not viable, and the walk says so", {
+  # DD99 with no equilibrium below x = 0.1: the walk towards the CSS at 0
+  # stops at the edge
+  h <- harness_dd99(sigma_C = 1.5)
+  equilibrium <- h$equilibrium
+  h$equilibrium <- function(x_res, ...) {
+    if (any(x_res < 0.1)) stop("no equilibrium below 0.1")
+    equilibrium(x_res, ...)
+  }
+  expect_warning(end <- community_walk(walk_start(h), x0 = 0.5),
+                 "could not be solved and w(as|ere) not taken; the first: no equilibrium below 0.1")
+  expect_identical(attr(end, "ended_by"), "invaders not viable")
+  expect_false(attr(end, "converged"))
+  expect_gte(end$traits[1, 1], 0.1)
+  expect_lt(end$traits[1, 1], 0.1 + 0.00125 + 1e-12)
+  last <- utils::tail(attr(end, "walk"), 1L)
+  expect_gt(last$not_viable, 0L)
+  expect_equal(last$coexist, 0L)
+})
+
+test_that("a later solve of a walk's end does not carry the walk's record", {
+  end <- community_walk(walk_start(harness_dd99(sigma_C = 1.5)), x0 = 0.5, max_moves = 2L)
+  sol <- community_solve_singularity(end)
+  expect_null(attr(sol, "walk"))
+  expect_null(attr(sol, "ended_by"))
+  expect_null(attr(sol, "moves"))
 })
 
 test_that("progress is called with each row", {
@@ -126,6 +237,9 @@ test_that("the start and the arguments are validated", {
   expect_error(community_walk(start, x0 = 0.5, step = 0.001), "step_min <= step <= step_max")
   expect_error(community_walk(start, x0 = 0.5, threshold = 0), "threshold")
   expect_error(community_walk(start, x0 = 0.5, tries = 0), "tries")
+  expect_error(community_walk(start, x0 = 0.5, tries = 0.5), "whole numbers")
+  expect_error(community_walk(start, x0 = 0.5, max_moves = 2.5), "whole numbers")
+  expect_error(community_walk(start, x0 = 0.5, fitness_min = Inf), "fitness_min")
   # the community's own residents are the default start
   resident <- community_add(start, trait_matrix(0.5, "x"), birth_rate = 400)
   end <- community_walk(resident, max_moves = 1L)

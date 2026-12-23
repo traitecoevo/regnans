@@ -20,7 +20,8 @@ plant_log_eq <- function(...) {
 ##'     absolute or relative (1e-5).}
 ##'   \item{\code{equilibrium_max_cpu}}{CPU seconds (user and system, this
 ##'     process) one call to \code{community_demography()} may spend, counted
-##'     across the solver and the canonicalising pass and checked before each
+##'     across the solver, the canonicalising pass and the common-schedule pass
+##'     (\code{equilibrium_common_schedule}), and checked before each
 ##'     run of the model, so one run is never interrupted. Past it the solve
 ##'     stops with a condition of class \code{regnans_budget_exceeded} (an
 ##'     error), carrying the budget, the CPU used, the number of runs and the
@@ -245,8 +246,10 @@ community_demography <- function(community){
   plant_log_assembler(sprintf("Updating demography using %s", solver))
   plant_log_assembler_state(community)
   
-  ## what an earlier solve found excluded is that solve's finding, not this one's
+  ## what an earlier solve found excluded is that solve's finding, not this
+  ## one's, and so is its having been solved on a common discretisation
   attr(community, "excluded") <- NULL
+  attr(community, "common_schedule") <- NULL
 
   if(nrow(community$traits) > 0L) {
     community$demography_budget <- demography_budget(community$demography_control)
