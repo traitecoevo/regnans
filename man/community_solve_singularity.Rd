@@ -13,7 +13,10 @@ community_solve_singularity(
   maxit = 100,
   birth_rate = NULL,
   edge_ok = TRUE,
-  jacobian = NULL
+  jacobian = NULL,
+  frozen_rounds = 0L,
+  frozen_tol = 0.001,
+  frozen_scale = NULL
 )
 }
 \arguments{
@@ -53,13 +56,29 @@ by \code{mk} in raw trait units as
 \code{"nleqslv"} or \code{"newton"} from in place of computing one at
 \code{x0}: typically that of a nearby singular point. Later Jacobians are
 computed as usual.}
+
+\item{frozen_rounds}{On a model that re-chooses its discretisation at
+every solve (plant, whose node schedule is refined for each resident),
+the number of rounds to solve in, each on one frozen discretisation; 0,
+the default, solves every candidate on its own. See "Frozen
+discretisations" below. Ignored where there is nothing to freeze.}
+
+\item{frozen_tol}{With \code{frozen_rounds}, how far a round's root may
+lie from the point its discretisation was read at for the solve to have
+converged: a relative change in each trait (a change in its log on a
+\code{"log"} trait scale).}
+
+\item{frozen_scale}{With \code{frozen_rounds}, one number per trait to
+measure that distance against in place of the trait's own value, for a
+trait on a linear scale whose value may be near zero.}
 }
 \value{
 The \code{community} at the singular strategy or coalition, solved
 to demographic equilibrium, with \code{selection_gradient} set. Attributes
 record the solve: \code{converged}, \code{solver}, \code{evaluations} (the
 equilibrium solves it cost) and \code{singularity} (the root: named by
-trait for one resident, a residents-by-traits matrix for several).
+trait for one resident, a residents-by-traits matrix for several); with
+\code{frozen_rounds}, also \code{rounds}.
 }
 \description{
 Find a singular strategy or a singular coalition.
@@ -109,6 +128,28 @@ the way --- one whose equilibrium density is no longer positive, or two that
 merge --- is not a coalition of that size: the solve is reported as not
 converged, with a warning naming the residents.
 }
+\section{Frozen discretisations}{
+
+A model that refines its discretisation at every solve puts the
+refinement's slack into the selection gradient, differently at each
+candidate. The stencils of a Jacobian are already taken on their centre's
+discretisation, but the residual compared from one iterate to the next is
+not, and where that scatter exceeds \code{tol} the search arrives at the
+singular point and cannot stop. With \code{frozen_rounds} the search is
+made in rounds. Each round solves the residents at the current point as
+usual, reads that solve's discretisation, and runs the whole root-find with
+every candidate solved on it; the root is the next round's point. The
+rounds end when a round's root-find does not converge, when its root lies
+within \code{frozen_tol} of the point its discretisation was read at, or
+when \code{frozen_rounds} are used up, and only the second counts as
+converged. That is convergence on one discretisation: \code{attr(.,
+"rounds")} has a row per round (the root, how far it moved, the largest
+residual at the round's start on that point's own discretisation and at
+its root on the frozen one, and the equilibrium solves), and the spread
+of the roots across rounds is the error the discretisation leaves. The
+community returned is the last round's, no longer frozen.
+}
+
 \examples{
 comm <- community_start(bounds(x = c(-2, 2)), trait_scale = "linear",
                         harness = harness_dd99(sigma_C = 0.4))

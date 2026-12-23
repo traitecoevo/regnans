@@ -60,6 +60,18 @@ error.
     successive steps in log birth rate that point the same way and shrink
     by their Irons-Tuck extrapolate. Convergence is still declared only
     by the map evaluated at a point. Off by default.}
+  \item{\code{equilibrium_common_schedule}}{a community of two or more
+    residents on a model that discretises each resident separately
+    (plant, whose residents each refine a node schedule of their own):
+    after the solve, put every resident on one common discretisation (the
+    union of their node schedules) and solve again there. plant integrates
+    a rare invader on that union, so without this a resident scored as an
+    invader of its own stand does not score zero (for the rarer of two
+    FF16 residents, \eqn{-0.002} to \eqn{-0.005}), which matters to
+    anything that reads the level of invasion fitness near zero in such a
+    stand. It moves the equilibrium by the schedule's slack and about
+    doubles the cost of the solve; a selection gradient does not need it.
+    Off by default.}
   \item{\code{equilibrium_large_birth_rate_change}}{a change in birth rate
     between runs beyond which a plant integration schedule is rebuilt
     from its defaults (10).}

@@ -21,6 +21,10 @@
 #                                             discretisation (optional)
 #   community_discretisation_adaptive()       whether a community re-chooses
 #                                             its discretisation at each solve
+#   community_thaw_discretisation()           stop replaying a frozen one
+#   fns$common_discretisation                 a discretisation with every
+#                                             resident on the same one, or NULL
+#                                             where they already are (optional)
 #
 # A harness is a list carrying a `$fns` table of these functions plus any
 # model state; its class is used for printing/dispatch. The demography runner
@@ -101,6 +105,13 @@ community_freeze_discretisation <- function(community, discretisation, step = NU
   } else {
     community
   }
+}
+## A community that replays a frozen discretisation, set to choose its own
+## again. What it recorded at its last solve stays, so its fitness function is
+## still the one of that solve.
+community_thaw_discretisation <- function(community) {
+  f <- community$harness$fns$freeze_discretisation
+  if (is.function(f)) f(community, NULL, NULL) else community
 }
 ## Whether each solve of this community re-chooses its discretisation: the
 ## harness can freeze one, and this community does not already replay one.
@@ -236,6 +247,7 @@ harness_plant <- function(model = c("FF16", "TF24"),
       update_fitness_function       = plant_community_update_fitness_function,
       discretisation                = plant_community_discretisation,
       freeze_discretisation         = plant_community_freeze_discretisation,
+      common_discretisation         = plant_common_discretisation,
       discretisation_frozen         = function(community) !is.null(community$model_support$frozen)
     )
   )

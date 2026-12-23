@@ -48,6 +48,18 @@ plant_log_eq <- function(...) {
 ##'     successive steps in log birth rate that point the same way and shrink
 ##'     by their Irons-Tuck extrapolate. Convergence is still declared only
 ##'     by the map evaluated at a point. Off by default.}
+##'   \item{\code{equilibrium_common_schedule}}{a community of two or more
+##'     residents on a model that discretises each resident separately
+##'     (plant, whose residents each refine a node schedule of their own):
+##'     after the solve, put every resident on one common discretisation (the
+##'     union of their node schedules) and solve again there. plant integrates
+##'     a rare invader on that union, so without this a resident scored as an
+##'     invader of its own stand does not score zero (for the rarer of two
+##'     FF16 residents, \eqn{-0.002} to \eqn{-0.005}), which matters to
+##'     anything that reads the level of invasion fitness near zero in such a
+##'     stand. It moves the equilibrium by the schedule's slack and about
+##'     doubles the cost of the solve; a selection gradient does not need it.
+##'     Off by default.}
 ##'   \item{\code{equilibrium_large_birth_rate_change}}{a change in birth rate
 ##'     between runs beyond which a plant integration schedule is rebuilt
 ##'     from its defaults (10).}
@@ -113,6 +125,11 @@ demographic_step_control <- function(control=NULL) {
     equilibrium_exclusion_check = FALSE,
     equilibrium_exclusion_patience = 10,
     equilibrium_accelerate = FALSE,
+    # several residents on a model that discretises each separately (plant):
+    # after the solve, put every resident on one common discretisation and
+    # solve again there, so that a resident and a rare invader with its traits
+    # are integrated alike. See demography_common_schedule().
+    equilibrium_common_schedule = FALSE,
     # runner: reset the integration schedule when birth rates jump more than this
     equilibrium_large_birth_rate_change = 10,
     # birth rate below which a species is treated as extinct
@@ -146,7 +163,8 @@ demographic_step_control <- function(control=NULL) {
     ret$equilibrium_solver_name <- match.arg(ret$equilibrium_solver_name, equilibrium_solver_names)
   }
   demography_budget_limit(ret$equilibrium_max_cpu)
-  for (nm in c("equilibrium_exclusion_check", "equilibrium_accelerate")) {
+  for (nm in c("equilibrium_exclusion_check", "equilibrium_accelerate",
+               "equilibrium_common_schedule")) {
     v <- ret[[nm]]
     if (!is.logical(v) || length(v) != 1L || is.na(v)) {
       stop(nm, " must be TRUE or FALSE")
@@ -232,7 +250,7 @@ community_demography <- function(community){
 
   if(nrow(community$traits) > 0L) {
     community$demography_budget <- demography_budget(community$demography_control)
-    community <- 
+    solve <- function(community) {
       switch(solver,
          model = demography_model_equilibrium(community),
          single_step = demography_single_step(community),
@@ -242,6 +260,8 @@ community_demography <- function(community){
          equilibrium_solve_nleqslv = demography_solve_equilibrium_solve(community, solver = "nleqslv"),
          equilibrium_solve_dfsane = demography_solve_equilibrium_solve(community, solver = "dfsane"),
          stop("Unknown solver ", solver))
+    }
+    community <- solve(community)
     ## community is now the updated community returned by the solver via
     ## community_demography_runner_cleanup() (birth_rate, schedule times and
     ## fitness_points are all set there).
@@ -252,6 +272,9 @@ community_demography <- function(community){
     if (solver == "equilibrium_iteration" &&
         is.null(community$model_support$frozen)) {
       community <- demography_canonicalise_schedule(community)
+    }
+    if (isTRUE(community$demography_control$equilibrium_common_schedule)) {
+      community <- demography_common_schedule(community, solve)
     }
     community$demography_budget <- NULL
   }
@@ -339,6 +362,66 @@ demography_canonicalise_schedule <- function(community) {
   excluded <- sort(unique(c(excluded, attr(out, "excluded"))))
   attr(out, "excluded") <- if (length(excluded) > 0L) excluded
   out
+}
+
+## Every resident on one discretisation
+## (demographic_step_control(equilibrium_common_schedule = )).
+##
+## A model that discretises each resident separately integrates a rare invader
+## on something else again: plant gives an invader the union of the residents'
+## node schedules, and each resident its own refined one. With one resident
+## those are the same schedule and a resident scored as an invader of its own
+## stand scores zero to 1e-9. With two they are not, and it scores the
+## quadrature difference between its own schedule and the union: -0.002 to
+## -0.005 for the rarer of two FF16 residents, whatever the equilibrium solver
+## and its tolerance. So the community is solved a second time, by the same
+## solver (`solve`) and from the equilibrium just found, with every resident
+## on the harness's common discretisation (plant: that union) -- frozen, so no
+## run refines one resident's schedule away from the others', its integration
+## steps left free. The community returned is not left frozen: what it records
+## is the common discretisation, which is what its fitness function replays,
+## and a later solve of it refines as usual.
+##
+## Nothing is done for one resident, where a species was found excluded (the
+## equilibrium of those left is the answer, and a schedule for the absent one
+## describes nothing), on a community already replaying a frozen
+## discretisation (a stencil point takes its centre's), or on a harness with
+## nothing to make common.
+demography_common_schedule <- function(community, solve) {
+  common <- community$harness$fns$common_discretisation
+  if (!is.function(common) || nrow(community$traits) < 2L ||
+      length(attr(community, "excluded")) > 0L ||
+      !community_discretisation_adaptive(community)) {
+    return(community)
+  }
+  discretisation <- community_discretisation(community)
+  if (!is.null(discretisation)) discretisation <- common(discretisation)
+  if (is.null(discretisation)) {
+    return(community)
+  }
+  converged <- attr(community, "converged")
+  rebuilds <- attr(community, "schedule_rebuilds")
+  progress <- attr(community, "progress")
+  out <- solve(community_freeze_discretisation(community, discretisation, replay_steps = FALSE))
+  out <- community_thaw_discretisation(out)
+  ## as the canonicalising pass reports: the conjunction, and the record of
+  ## both passes
+  attr(out, "converged") <- isTRUE(converged) && isTRUE(attr(out, "converged"))
+  attr(out, "progress") <- demography_progress_bind(progress, attr(out, "progress"))
+  attr(out, "schedule_rebuilds") <-
+    (if (is.null(rebuilds)) 0L else rebuilds) +
+    (if (is.null(attr(out, "schedule_rebuilds"))) 0L else attr(out, "schedule_rebuilds"))
+  attr(out, "common_schedule") <- TRUE
+  out
+}
+
+## Two passes' records of progress as one, whatever form the solver keeps
+## them in (a matrix of runs, or a list of them).
+demography_progress_bind <- function(first, second) {
+  tabular <- function(x) is.matrix(x) || is.data.frame(x)
+  if (is.null(first)) return(second)
+  if (is.null(second)) return(first)
+  if (tabular(first) && tabular(second)) rbind(first, second) else c(first, second)
 }
 
 ## The CPU budget of one call to community_demography()
@@ -755,7 +838,22 @@ demography_solve_equilibrium_solve <- function(community,
   }
 
   if (rounds == 0L) {
-    sol <- solve(target_of(runner), x0, J0)
+    ## The community takes its birth rates from the runner's last run
+    ## (community_demography_runner_cleanup()), which has to be the one at the
+    ## root. A solve that starts at its root -- the second pass of
+    ## demography_common_schedule() does -- can end on a finite-difference
+    ## probe of its Jacobian instead, so the root is run again where the last
+    ## run was not there.
+    target <- target_of(runner)
+    last_x <- NULL
+    tracked <- function(x, ...) {
+      last_x <<- as.numeric(x)
+      target(x, ...)
+    }
+    sol <- solve(tracked, x0, J0)
+    if (!is.null(last_x) && !identical(last_x, as.numeric(sol))) {
+      tracked(as.numeric(sol))
+    }
     converged <- isTRUE(attr(sol, "converged"))
     res <- community_demography_runner_cleanup(community, runner, attr(sol, "converged"))
     jacobian <- attr(sol, "jacobian")
