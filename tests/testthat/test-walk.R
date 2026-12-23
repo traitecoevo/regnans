@@ -166,6 +166,21 @@ test_that("several traits: every neighbour of the grid, and a resident on a boun
   expect_equal(unname(onto$traits[1, 1]), 0)
 })
 
+test_that("a held trait is not stepped, and the free traits walk as they would alone", {
+  nd <- community_start(bounds(x1 = c(-2, 2), x2 = c(-2, 2)), trait_scale = "linear",
+                        harness = harness_dd99_nd(x0 = c(0, 0), sigma_K = c(1, 1), sigma_C = c(1.5, 1.5)))
+  end <- community_walk(nd, x0 = c(0.3, -0.2), hold = "x1")
+  expect_identical(attr(end, "ended_by"), "nothing invades")
+  expect_identical(as.numeric(end$traits[1, "x1"]), 0.3)
+  expect_lt(abs(as.numeric(end$traits[1, "x2"])), 0.0025)
+  expect_true(all(attr(end, "walk")$n_neighbours == 2L))
+  # the scale of a held trait is not read
+  again <- community_walk(nd, x0 = c(0.3, -0.2), hold = "x1", scale = c(0, 1))
+  expect_equal(as.numeric(again$traits), as.numeric(end$traits))
+  expect_error(community_walk(nd, x0 = c(0.3, -0.2), hold = "x3"), "hold must name traits")
+  expect_error(community_walk(nd, x0 = c(0.3, -0.2), hold = c("x1", "x2")), "no trait to step")
+})
+
 test_that("a set that is not at an equilibrium is not one to stand on", {
   # two iterations of the one-generation map from a birth rate of 1 leave the
   # resident far from its equilibrium of 441

@@ -113,6 +113,12 @@
 ##' equilibrium on a discretisation common to the residents (see Details).
 ##' @param progress A function called with each row of the record as it is
 ##' made, for logging a long walk.
+##' @param hold Names of traits the walk does not step. Each resident keeps
+##' its own starting value of a held trait, and its neighbours are the
+##' \eqn{3^f - 1} combinations of steps in the \eqn{f} traits left free. For
+##' residents that differ in a trait which is not evolving, such as two
+##' species with different leaf traits whose allocation rules are walked.
+##' \code{scale} is not read for a held trait.
 ##' @return The \code{community} at the walk's end, solved to demographic
 ##' equilibrium. Attributes record the walk: \code{ended_by};
 ##' \code{converged} (true for \code{"nothing invades"}); \code{moves};
@@ -138,9 +144,14 @@ community_walk <- function(community, x0 = NULL, scale = NULL, step = 0.02,
                            step_min = 0.00125, step_max = 0.04, threshold = 10,
                            fitness_min = 1e-6, tries = 4L, max_moves = 400L,
                            max_cpu = Inf, birth_rate = NULL, common_schedule = TRUE,
-                           progress = NULL) {
+                           progress = NULL, hold = NULL) {
   trait_names <- community$trait_names
   k <- length(trait_names)
+  if (!is.null(hold) && (!is.character(hold) || anyNA(hold) || !all(hold %in% trait_names))) {
+    stop("hold must name traits of the community")
+  }
+  free <- !(trait_names %in% hold)
+  if (!any(free)) stop("hold leaves no trait to step")
   tf <- community_trait_transform(community)
   bounds <- singularity_bounds(community$bounds, trait_names)
   z_lo <- tf$fwd(bounds[, 1])
@@ -181,21 +192,26 @@ community_walk <- function(community, x0 = NULL, scale = NULL, step = 0.02,
   if (!is.numeric(max_cpu) || length(max_cpu) != 1L || is.na(max_cpu) || max_cpu <= 0) {
     stop("max_cpu must be a positive number of CPU seconds, or Inf")
   }
+  ## a held trait has no step, so what `scale` gives for it is not read
   scale_of <- if (is.null(scale)) {
-    function(x) rep(1, k)
+    function(x) as.numeric(free)
   } else if (is.function(scale)) {
     function(x) {
       s <- as.numeric(scale(stats::setNames(x, trait_names)))
-      if (length(s) != k || any(!is.finite(s)) || any(s <= 0)) {
+      if (length(s) != k || any(!is.finite(s[free])) || any(s[free] <= 0)) {
         stop("scale must return one positive number per trait (", k, ")")
       }
+      s[!free] <- 0
       s
     }
   } else {
-    if (!is.numeric(scale) || length(scale) != k || any(!is.finite(scale)) || any(scale <= 0)) {
+    if (!is.numeric(scale) || length(scale) != k || any(!is.finite(scale[free])) ||
+        any(scale[free] <= 0)) {
       stop("scale must be one positive number per trait (", k, "), or a function returning them")
     }
-    function(x) as.numeric(scale)
+    fixed_scale <- as.numeric(scale)
+    fixed_scale[!free] <- 0
+    function(x) fixed_scale
   }
 
   base <- community_clear_residents(community)
@@ -241,8 +257,11 @@ community_walk <- function(community, x0 = NULL, scale = NULL, step = 0.02,
   persists <- function(comm, own) {
     alive(comm) && all(is.finite(own)) && (settled(comm) || max(abs(own)) <= 100 * eps)
   }
-  dirs <- as.matrix(expand.grid(rep(list(c(-1, 0, 1)), k)))
-  dirs <- dirs[rowSums(abs(dirs)) > 0, , drop = FALSE]
+  ## the neighbours differ from a resident in its free traits only
+  dirs_free <- as.matrix(expand.grid(rep(list(c(-1, 0, 1)), sum(free))))
+  dirs_free <- dirs_free[rowSums(abs(dirs_free)) > 0, , drop = FALSE]
+  dirs <- matrix(0, nrow(dirs_free), k)
+  dirs[, free] <- dirs_free
   labels <- resident_labels(trait_names, m)
 
   ## the residents on the search scale, clamped into the bounds as a
@@ -354,7 +373,9 @@ community_walk <- function(community, x0 = NULL, scale = NULL, step = 0.02,
     if (moved) {
       scales <- matrix(vapply(seq_len(m), function(r) scale_of(X[r, ]), numeric(k)),
                        m, k, byrow = TRUE)
-      back_again <- any(vapply(visited, function(V) all(abs(V - Z) < 0.5 * h * scales), logical(1)))
+      back_again <- any(vapply(visited, function(V) {
+        all((abs(V - Z) < 0.5 * h * scales)[, free, drop = FALSE])
+      }, logical(1)))
       visited[[length(visited) + 1L]] <- Z_sweep
     }
     if (!moved || back_again) {
