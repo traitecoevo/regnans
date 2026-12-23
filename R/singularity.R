@@ -1157,7 +1157,9 @@ classification_speeds <- function(speeds, community, m) {
 ##' @rdname community_classify_singularity
 ##' @export
 print.singularity_classification <- function(x, ...) {
-  m <- NROW(x$traits)
+  ## one resident's traits are a named vector, one value per trait; several
+  ## residents' are a matrix with a row each
+  m <- if (is.matrix(x$traits)) nrow(x$traits) else 1L
   fmt_res <- function(v) paste(sprintf("%s = %s", x$trait_names, signif(v, 6)), collapse = ", ")
   cat(sprintf("<singularity_classification: %s%s>\n", x$classification,
               if (m > 1L) sprintf(" (coalition of %d)", m) else ""))

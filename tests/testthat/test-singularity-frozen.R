@@ -111,3 +111,14 @@ test_that("the arguments are validated", {
   expect_error(community_solve_singularity(start, x0 = 0.5, frozen_rounds = 2, frozen_scale = c(1, 1)),
                "frozen_scale")
 })
+
+test_that("the classification of one resident with several traits prints", {
+  # it counted the traits as residents, and failed indexing a vector as a matrix
+  comm <- community_start(bounds(x1 = c(-2, 2), x2 = c(-2, 2)), trait_scale = "linear",
+                          harness = harness_dd99_nd(x0 = c(0, 0), sigma_K = c(1, 1), sigma_C = c(0.4, 1.5)))
+  sol <- community_solve_singularity(comm, x0 = c(0.3, -0.2))
+  cls <- community_classify_singularity(sol)
+  expect_output(print(cls), "traits: x1 = .*, x2 = ")
+  out <- utils::capture.output(print(cls))
+  expect_false(any(grepl("coalition", out)))
+})
