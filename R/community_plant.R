@@ -277,6 +277,21 @@ plant_community_freeze_discretisation <- function(community, discretisation, ste
   community
 }
 
+## A discretisation with every resident on one node schedule, the sorted
+## union of theirs, which is the schedule plant integrates a rare invader on
+## (plant::add_strategies()); NULL where they already share it. See
+## demography_common_schedule().
+plant_common_discretisation <- function(discretisation) {
+  times <- discretisation$node_schedule_times
+  union <- sort(unique(unlist(times, use.names = FALSE)))
+  if (all(vapply(times, function(t) isTRUE(all.equal(as.numeric(t), union, tolerance = 0)),
+                 logical(1)))) {
+    return(NULL)
+  }
+  discretisation$node_schedule_times <- stats::setNames(rep(list(union), length(times)), names(times))
+  discretisation
+}
+
 
 ## Support code:
 plant_community_make_demography_runner <- function(community) {
@@ -335,6 +350,7 @@ plant_community_make_demography_runner <- function(community) {
       p$strategies[[i]]$birth_rate_y <- birth_rates[i]
     }
 
+    record_steps <- FALSE
     # update schedule - starts from prev. schedule so should be fast for fine scale resolution
     # run() replays any ODE schedule p carries, and the one recorded at
     # the previous birth rates is stale, so integrate freely.
@@ -346,12 +362,25 @@ plant_community_make_demography_runner <- function(community) {
       }
       res <- run(p, env = plant_community_environment(community), control = ctrl,
                  events = plant_community_events(community))
+      record_steps <- length(community$model_support$frozen$ode_times) == 0L
     } else {
       p <- plant_clear_ode_schedule(p)
       res <- run(p, env = plant_community_environment(community), control = ctrl,
                  events = plant_community_events(community), refine_schedule = TRUE)
     }
     p_new <- res$scenario$p
+    if (record_steps) {
+      ## plant writes a run's ODE steps into its parameters only when it
+      ## refines; a run on a frozen node schedule that chose its own steps
+      ## keeps them on the solver. Recorded here as a refining run's are, so
+      ## the community this runner leaves has a discretisation to read
+      ## (plant_community_discretisation()) and a fitness function that
+      ## replays this run.
+      p_new$ode_times <- res$solver$ode_times
+      p_new$ode_step_sizes <- res$solver$ode_step_sizes
+      p_new$ode_soil_input_slopes <- res$solver$ode_soil_input_slopes
+      p_new$ode_soil_substep_ends <- res$solver$ode_soil_substep_ends
+    }
     offspring_production <- res$offspring_production
 
     ## Fail fast rather than allocate. `refine_schedule()` is capped at
